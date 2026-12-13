@@ -43,6 +43,8 @@ enum Action {
     Contacts,
     Zoom(f64),
     Spawn,
+    Chain,
+    Water(usize),
     Substeps,
     Gravity,
     Checkpoint,
@@ -224,6 +226,15 @@ impl Studio {
                     f,
                 )
             }
+            Action::Water(i) => {
+                let v = &mut self.sample.water[i];
+                *v += 1.;
+                if *v > [12., 5., 5.][i] {
+                    *v = [0., 0., -5.][i];
+                }
+                self.sample.wake = true;
+            }
+            Action::Chain => self.sample.chain_outline(!self.sample.merged),
             Action::Spawn => {
                 self.checkpoint = None;
                 self.sample.sim.add_bouncy_ball(

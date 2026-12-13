@@ -25,7 +25,8 @@ your platform theme and the Light and Dark buttons override it.
 The reference submodule tracks [1b7aa84](https://github.com/erincatto/box2d/commit/1b7aa84014e40caeb90cd80523d08f1473a2ebbc).
 The Rust engine builds on the earlier 56edae7 port. It includes tunable CCD,
 fast-body contact recycling exclusion, the polygon separation early exit and
-a fix for re-enabling joints between non-dynamic bodies. Falling Hinges uses the
+a fix for re-enabling joints between non-dynamic bodies. It also includes
+polygon-to-chain boundary extraction and buoyancy with viscous drag. Falling Hinges uses the
 single and double precision oracles from upstream 617d32a. Adding the CCD safety
 factor changes the snapshot and recording formats. Older images require the older build.
 

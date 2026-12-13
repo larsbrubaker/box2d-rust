@@ -387,11 +387,8 @@ pub fn world_restore(world: &mut World, image: &[u8]) -> bool {
     fresh.broad_phase.move_array = (0..n).map(|_| r.r_i32()).collect();
     fresh.broad_phase.pair_set = des_hashset(&mut r);
 
-    for c in 0..GRAPH_COLOR_COUNT as usize {
-        let is_overflow = c as i32 == GRAPH_COLOR_COUNT - 1;
-        let mut color = std::mem::take(&mut fresh.constraint_graph.colors[c]);
-        des_graph_color(&mut r, &mut color, is_overflow);
-        fresh.constraint_graph.colors[c] = color;
+    for (c, color) in fresh.constraint_graph.colors.iter_mut().enumerate() {
+        des_graph_color(&mut r, color, c as i32 == GRAPH_COLOR_COUNT - 1);
     }
 
     if !r.ok {

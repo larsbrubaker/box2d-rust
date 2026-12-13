@@ -11,33 +11,21 @@ use box2d_rust::shape::{
 };
 use box2d_rust::types::{default_shape_def, Filter, SurfaceMaterial};
 use box2d_rust::world::world_set_custom_filter_callback;
-use std::cell::Cell;
+use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
-// CustomFilterFcn only receives ShapeIds + u64 context — stash a world pointer
-// for the odd/even Custom Filter sample (set while that scene is active).
+// The solver owns the world mutably when it calls a filter. Snapshot only
+// the two fields the callbacks read before each serial step, so the demo
+// can move between the scene builder and the window without retaining a pointer.
 thread_local! {
-    static FILTER_WORLD: Cell<*mut box2d_rust::world::World> = const { Cell::new(std::ptr::null_mut()) };
-    /// Benchmark Sensor filter row (`sample_benchmark.cpp` Filter).
-    static SENSOR_FILTER_ROW: Cell<i32> = const { Cell::new(0) };
-    /// 0 = none, 1 = odd/even, 2 = sensor-row.
-    static FILTER_MODE: Cell<u8> = const { Cell::new(0) };
+ static FILTER_DATA:RefCell<Vec<(u64,bool)>>=const{RefCell::new(Vec::new())};
 }
-
-fn odd_even_filter_live(shape_a: ShapeId, shape_b: ShapeId, _ctx: u64) -> bool {
-    FILTER_WORLD.with(|cell| {
-        let ptr = cell.get();
-        if ptr.is_null() {
-            return true;
-        }
-        // SAFETY: pointer set only while SimWorld lives and odd/even filter is on.
-        let world = unsafe { &*ptr };
-        let a = box2d_rust::shape::shape_get_user_data(world, shape_a) as i32;
-        let b = box2d_rust::shape::shape_get_user_data(world, shape_b) as i32;
-        if a == 0 || b == 0 {
-            return true;
-        }
-        ((a & 1) + (b & 1)) != 1
+fn odd_even_filter_live(shape_a: ShapeId, shape_b: ShapeId, _: u64) -> bool {
+    FILTER_DATA.with(|cell| {
+        let data = cell.borrow();
+        let a = data[(shape_a.index1 - 1) as usize].0;
+        let b = data[(shape_b.index1 - 1) as usize].0;
+        a == 0 || b == 0 || (a & 1) == (b & 1)
     })
 }
 
@@ -51,24 +39,17 @@ fn unpack_sensor_ud(ud: u64) -> (i32, bool) {
 }
 
 /// Benchmark Sensor custom filter (`sample_benchmark.cpp:1984-2001`).
-fn sensor_row_filter_live(shape_a: ShapeId, shape_b: ShapeId, _ctx: u64) -> bool {
-    FILTER_WORLD.with(|cell| {
-        let ptr = cell.get();
-        if ptr.is_null() {
-            return true;
+fn sensor_row_filter_live(shape_a: ShapeId, shape_b: ShapeId, ctx: u64) -> bool {
+    FILTER_DATA.with(|cell| {
+        let data = cell.borrow();
+        for shape in [shape_a, shape_b] {
+            let (ud, sensor) = data[(shape.index1 - 1) as usize];
+            if sensor {
+                let (row, active) = unpack_sensor_ud(ud);
+                return active || row != ctx as i32;
+            }
         }
-        // SAFETY: pointer set only while SimWorld lives and sensor filter is on.
-        let world = unsafe { &*ptr };
-        use box2d_rust::shape::{shape_get_user_data, shape_is_sensor};
-        let ud = if shape_is_sensor(world, shape_a) {
-            shape_get_user_data(world, shape_a)
-        } else if shape_is_sensor(world, shape_b) {
-            shape_get_user_data(world, shape_b)
-        } else {
-            return true;
-        };
-        let (row, active) = unpack_sensor_ud(ud);
-        active || row != SENSOR_FILTER_ROW.get()
+        true
     })
 }
 
@@ -83,10 +64,19 @@ impl SimWorld {
         self.shapes[index]
     }
 
-    pub(crate) fn refresh_filter_world_ptr(&mut self) {
-        FILTER_WORLD.with(|cell| {
-            cell.set(&mut self.world as *mut _);
-        });
+    pub(super) fn prepare_filters(&self) {
+        if self.world.custom_filter_fcn.is_some() {
+            FILTER_DATA.with(|cell| {
+                let mut data = cell.borrow_mut();
+                data.clear();
+                data.extend(
+                    self.world
+                        .shapes
+                        .iter()
+                        .map(|s| (s.user_data, s.sensor_index != box2d_rust::core::NULL_INDEX)),
+                );
+            });
+        }
     }
 }
 
@@ -435,29 +425,24 @@ impl SimWorld {
 impl SimWorld {
     /// Install C Custom Filter odd/even rule (user_data indices).
     pub fn enable_odd_even_filter(&mut self, enabled: bool) {
-        self.refresh_filter_world_ptr();
         if enabled {
-            FILTER_MODE.set(1);
             world_set_custom_filter_callback(&mut self.world, Some(odd_even_filter_live), 0);
         } else {
-            FILTER_MODE.set(0);
             world_set_custom_filter_callback(&mut self.world, None, 0);
-            FILTER_WORLD.with(|cell| cell.set(std::ptr::null_mut()));
         }
     }
 
     /// Benchmark Sensor custom filter — packs row/active in shape user_data.
     /// (`sample_benchmark.cpp` FilterFcn).
     pub fn enable_sensor_row_filter(&mut self, enabled: bool, filter_row: i32) {
-        self.refresh_filter_world_ptr();
-        SENSOR_FILTER_ROW.set(filter_row);
         if enabled {
-            FILTER_MODE.set(2);
-            world_set_custom_filter_callback(&mut self.world, Some(sensor_row_filter_live), 0);
+            world_set_custom_filter_callback(
+                &mut self.world,
+                Some(sensor_row_filter_live),
+                filter_row as u64,
+            );
         } else {
-            FILTER_MODE.set(0);
             world_set_custom_filter_callback(&mut self.world, None, 0);
-            FILTER_WORLD.with(|cell| cell.set(std::ptr::null_mut()));
         }
     }
 

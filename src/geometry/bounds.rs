@@ -56,8 +56,8 @@ fn compute_polygon_fat_aabb(shape: &Polygon, xf: WorldTransform, extra: f32) -> 
     let v = transform_world_point(xf, shape.vertices[0]);
     let (mut lx, mut ly, mut ux, mut uy) = (v.x as f64, v.y as f64, v.x as f64, v.y as f64);
 
-    for i in 1..shape.count as usize {
-        let v = transform_world_point(xf, shape.vertices[i]);
+    for &point in &shape.vertices[1..shape.count as usize] {
+        let v = transform_world_point(xf, point);
         let (vx, vy) = (v.x as f64, v.y as f64);
         lx = if vx < lx { vx } else { lx };
         ly = if vy < ly { vy } else { ly };

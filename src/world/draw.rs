@@ -181,9 +181,7 @@ fn draw_body_contacts(world: &mut World, draw: &mut dyn DebugDraw, body_id: i32)
             let point_count = contact_sim.manifold.point_count;
             let normal = contact_sim.manifold.normal;
 
-            for j in 0..point_count as usize {
-                let mp = &contact_sim.manifold.points[j];
-
+            for mp in &contact_sim.manifold.points[..point_count as usize] {
                 let p = if draw.draw_anchor_a() {
                     offset_pos(body_sim_a.center, mp.anchor_a)
                 } else {
@@ -276,8 +274,7 @@ fn draw_body_island(world: &mut World, draw: &mut dyn DebugDraw, body_id: i32) {
             },
         };
 
-        for body_index in 0..island.bodies.len() {
-            let island_body_id = island.bodies[body_index];
+        for &island_body_id in &island.bodies {
             let island_body = &world.bodies[island_body_id as usize];
             let mut shape_id = island_body.head_shape_id;
             while shape_id != NULL_INDEX {

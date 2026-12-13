@@ -227,6 +227,7 @@ impl SimWorld {
     pub fn step(&mut self, dt: f32, sub_step_count: i32) {
         self.grab.pre_step(&mut self.world, dt);
         if dt > 0.0 {
+            self.prepare_filters();
             world_step(&mut self.world, dt, sub_step_count);
         }
     }
@@ -665,5 +666,27 @@ impl SimWorld {
     pub fn set_safety_factor(&mut self, index: usize, value: f32) {
         let id = self.body_id_at(index);
         box2d_rust::body::body_set_safety_factor(&mut self.world, id, value);
+    }
+}
+
+impl SimWorld {
+    /// The tank has a single static boundary body followed by free bodies.
+    pub fn buoyancy_step(&mut self, level: f32, density: f32, current: f32, wake: bool) {
+        for i in 1..self.bodies.len() {
+            let body = self.body_id_at(i);
+            for shape in box2d_rust::body::body_get_shapes(&self.world, body, 1) {
+                box2d_rust::shape::shape_apply_buoyancy(
+                    &mut self.world,
+                    shape,
+                    m::Vec2 { x: 0., y: 1. },
+                    m::to_pos(m::Vec2 { x: 0., y: level }),
+                    density,
+                    m::Vec2 { x: current, y: 0. },
+                    4.,
+                    4.,
+                    wake,
+                );
+            }
+        }
     }
 }

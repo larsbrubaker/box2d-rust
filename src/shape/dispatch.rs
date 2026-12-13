@@ -325,8 +325,14 @@ pub fn shape_cast_shape(input: &ShapeCastInput, shape: &Shape, transform: Transf
         ShapeGeometry::ChainSegment(chain_segment) => {
             // Check for back side collision
             let mut approximate_centroid = local_input.proxy.points[0];
-            for i in 1..local_input.proxy.count as usize {
-                approximate_centroid = add(approximate_centroid, local_input.proxy.points[i]);
+            for &p in local_input
+                .proxy
+                .points
+                .iter()
+                .take(local_input.proxy.count as usize)
+                .skip(1)
+            {
+                approximate_centroid = add(approximate_centroid, p);
             }
 
             approximate_centroid =

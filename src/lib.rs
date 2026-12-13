@@ -1,5 +1,5 @@
 //! Pure Rust port of [Box2D v3](https://github.com/erincatto/box2d), Erin Catto's 2D physics
-//! engine. The port matches the C implementation's behavior exactly, including its
+//! engine. The port includes the C implementation's
 //! cross-platform deterministic math.
 //!
 //! Ported module by module from the pinned C reference in `box2d-cpp-reference/`.
@@ -8,6 +8,7 @@ pub mod aabb;
 pub mod bitset;
 pub mod body;
 pub mod broad_phase;
+pub mod chain_builder;
 pub mod collision;
 pub mod constants;
 pub mod constraint_graph;

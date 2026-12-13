@@ -187,11 +187,16 @@ pub fn update_contact(
         let mut best_point = offset_pos(transform_a.p, manifold.points[0].anchor_a);
 
         // Get deepest point
-        for i in 1..manifold.point_count as usize {
-            let separation = manifold.points[i].separation;
+        for point in manifold
+            .points
+            .iter()
+            .take(manifold.point_count as usize)
+            .skip(1)
+        {
+            let separation = point.separation;
             if separation < best_separation {
                 best_separation = separation;
-                best_point = offset_pos(transform_a.p, manifold.points[i].anchor_a);
+                best_point = offset_pos(transform_a.p, point.anchor_a);
             }
         }
 
@@ -235,9 +240,7 @@ pub fn update_contact(
     // Match old contact ids to new contact ids and copy the
     // stored impulses to warm start the solver.
     let mut unmatched_count = 0;
-    for i in 0..point_count as usize {
-        let mp2 = &mut contact_sim.manifold.points[i];
-
+    for mp2 in &mut contact_sim.manifold.points[..point_count as usize] {
         // shift anchors to be center of mass relative
         mp2.anchor_a = sub(mp2.anchor_a, center_offset_a);
         mp2.anchor_b = sub(mp2.anchor_b, center_offset_b);

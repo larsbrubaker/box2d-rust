@@ -322,8 +322,8 @@ pub fn collide_polygons(polygon_a: &Polygon, polygon_b: &Polygon, xf: Transform)
         manifold = clip_polygons(&local_poly_a, &local_poly_b, edge_a, edge_b, flip);
 
         let mut min_separation = f32::MAX;
-        for i in 0..manifold.point_count as usize {
-            min_separation = min_float(min_separation, manifold.points[i].separation);
+        for point in &manifold.points[..manifold.point_count as usize] {
+            min_separation = min_float(min_separation, point.separation);
         }
 
         // Does vertex-vertex have substantially larger separation?

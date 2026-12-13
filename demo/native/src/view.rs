@@ -287,8 +287,29 @@ impl Studio {
             if self.checkpoint.is_some() {
                 button!(361., 54., 82., "Restore", Action::Restore, false);
             }
+        } else if self.name() == "Chain Builder" {
+            button!(
+                249.,
+                54.,
+                134.,
+                "Merge outline",
+                Action::Chain,
+                self.sample.merged
+            );
         } else if GROUPS[self.group] != "Replay" {
             button!(249., 54., 94., "Drop ball", Action::Spawn, false);
+        }
+        if self.name() == "Buoyancy" {
+            for (i, label) in ["Level", "Density", "Current"].iter().enumerate() {
+                button!(
+                    350. + i as f64 * 104.,
+                    54.,
+                    98.,
+                    &format!("{}  {}", label, self.sample.water[i]),
+                    Action::Water(i),
+                    false
+                );
+            }
         }
         let hint = match self.name() {
             "Pinball" => "A / D    Flippers",
@@ -347,7 +368,12 @@ impl Studio {
         if self.name() == "Buoyancy" {
             panel(
                 c,
-                Rect::new(r.x, r.y, r.width, (xy(0., 5.)[1] - r.y).clamp(0., r.height)),
+                Rect::new(
+                    r.x,
+                    r.y,
+                    r.width,
+                    (xy(0., self.sample.water[0])[1] - r.y).clamp(0., r.height),
+                ),
                 0.,
                 if self.effective == Some(Theme::Dark) {
                     0x143751

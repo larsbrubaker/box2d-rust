@@ -41,6 +41,31 @@ pub const OP_CREATE_CHAIN: u8 = 0x70;
 pub const OP_DESTROY_CHAIN: u8 = 0x71;
 pub const OP_CHAIN_SET_SURFACE_MATERIAL: u8 = 0x72;
 
+const OP_BUOYANCY: u8 = 0x60;
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn write_buoyancy(
+    rec: &mut Recording,
+    id: ShapeId,
+    normal: Vec2,
+    position: crate::math_functions::Pos,
+    density: f32,
+    velocity: Vec2,
+    linear: f32,
+    angular: f32,
+    wake: bool,
+) {
+    rec.begin_record(OP_BUOYANCY);
+    let b = &mut rec.buffer;
+    rec_w_shapeid(b, id);
+    rec_w_vec2(b, normal);
+    rec_w_position(b, position);
+    rec_w_f32(b, density);
+    rec_w_vec2(b, velocity);
+    rec_w_f32(b, linear);
+    rec_w_f32(b, angular);
+    rec_w_bool(b, wake);
+    rec.end_record();
+}
 // Writers
 
 /// Shape create ops: body id + def + geometry payload + returned shape id.
@@ -415,6 +440,20 @@ pub(crate) fn dispatch_shape_op(opcode: u8, r: &mut SnapReader, world: &mut Worl
             shape_set_chain_segment(world, shape, &chain_segment);
             Some(true)
         }
+        OP_BUOYANCY => {
+            crate::shape::shape_apply_buoyancy(
+                world,
+                r_shape_id(r),
+                r_vec2(r),
+                super::ops::read_position(r),
+                r.r_f32(),
+                r_vec2(r),
+                r.r_f32(),
+                r.r_f32(),
+                r.r_bool(),
+            );
+            Some(true)
+        }
         OP_SHAPE_APPLY_WIND => {
             let shape = r_shape_id(r);
             let wind = r_vec2(r);
@@ -524,6 +563,19 @@ mod tests {
                     chain = Some(create_chain(&mut world, chain_body, &chain_def));
                 }
                 20 => {
+                    for &id in &shapes {
+                        crate::shape::shape_apply_buoyancy(
+                            &mut world,
+                            id,
+                            Vec2 { x: 0., y: 1. },
+                            to_pos(Vec2 { x: 0., y: 3.7 }),
+                            2.,
+                            Vec2 { x: 0.5, y: 0. },
+                            4.,
+                            4.,
+                            true,
+                        );
+                    }
                     shape_set_friction(&mut world, shapes[0], 0.9);
                     shape_set_restitution(&mut world, shapes[1], 0.6);
                     let mut material = default_surface_material();

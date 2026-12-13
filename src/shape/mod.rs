@@ -134,7 +134,9 @@ pub fn should_query_collide(shape_filter: Filter, query_filter: QueryFilter) -> 
 }
 
 mod api;
+mod buoyancy;
 mod chain;
+pub use buoyancy::shape_apply_buoyancy;
 mod dispatch;
 mod geometry_api;
 mod lifecycle;

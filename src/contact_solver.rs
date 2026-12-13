@@ -229,9 +229,7 @@ pub fn warm_start_contacts(constraints: &mut [ContactConstraint], states: &mut [
         let tangent = right_perp(constraint.normal);
         let point_count = constraint.point_count;
 
-        for j in 0..point_count as usize {
-            let cp = &mut constraint.points[j];
-
+        for cp in &mut constraint.points[..point_count as usize] {
             // fixed anchors
             let r_a = cp.anchor_a;
             let r_b = cp.anchor_b;
@@ -316,9 +314,7 @@ pub fn solve_contacts(
         let mut total_normal_impulse = 0.0;
 
         // Non-penetration
-        for j in 0..point_count as usize {
-            let cp = &mut constraint.points[j];
-
+        for cp in &mut constraint.points[..point_count as usize] {
             // fixed anchor points
             let r_a = cp.anchor_a;
             let r_b = cp.anchor_b;
@@ -475,9 +471,7 @@ pub fn apply_restitution(
 
         // it is possible to get more accurate restitution by iterating
         // this only makes a difference if there are two contact points
-        for j in 0..point_count as usize {
-            let cp = &mut constraint.points[j];
-
+        for cp in &mut constraint.points[..point_count as usize] {
             // if the normal impulse is zero then there was no collision
             // this skips speculative contact points that didn't generate an
             // impulse. The max normal impulse is used in case there was a

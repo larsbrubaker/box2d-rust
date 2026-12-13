@@ -12,7 +12,10 @@ pub struct Sample {
     group: &'static str,
     tree: Option<TreeDemo>,
     player: Option<usize>,
-    water: Vec<(usize, f32)>,
+    pub water: [f32; 3],
+    pub wake: bool,
+    pub merged: bool,
+    events: [u64; 5],
     record: Vec<Vec<u8>>,
 }
 impl Default for Sample {
@@ -29,7 +32,10 @@ impl Default for Sample {
             group: "",
             tree: None,
             player: None,
-            water: vec![],
+            water: [6., 2., 0.],
+            wake: true,
+            merged: false,
+            events: [0; 5],
             record: vec![],
         }
     }
@@ -49,20 +55,43 @@ impl Sample {
         recipe::apply(s, data);
         match (group, name) {
             (_, "Buoyancy") => {
-                floor(s);
+                a.home = [0., 6., 9.];
+                let tank = s.add_body(0., 0., 0., 0);
+                s.attach_segment(tank, -10., 0., 10., 0.);
                 for x in [-10., 10.] {
-                    s.add_static_box(x, 5., 0.2, 6.);
+                    s.attach_segment(tank, x, 0., x, 14.);
                 }
-                let n = if group == "Benchmark" { 160 } else { 9 };
-                for j in 0..n {
-                    let r = if n > 10 { 0.34 } else { 0.8 };
-                    let id = s.add_circle(
-                        -8. + (j % 9) as f32 * 2.,
-                        8. + (j / 9) as f32 * 0.8,
-                        r,
-                        0.25 + 0.08 * (j % 9) as f32,
+                let mut seed = 12345u32;
+                let mut random = || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    (seed % 32768) as f32 / 32767.
+                };
+                for _ in 0..if group == "Benchmark" { 160 } else { 20 } {
+                    let id = s.add_body(
+                        16. * random() - 8.,
+                        12. + 4. * random(),
+                        std::f32::consts::PI * (2. * random() - 1.),
+                        2,
                     );
-                    a.water.push((id, r));
+                    let d = [0.5, 1., 1.5, 3.][(random() * 4.) as usize % 4];
+                    let kind = (random() * 5.) as usize;
+                    let r = 0.25 + 0.35 * random();
+                    match kind {
+                        0 => s.attach_circle(id, 0., 0., r, d, 0.6, 0.),
+                        1 => s.attach_capsule(id, -r, 0., r, 0., 0.5 * r, d, 0.6, 0.),
+                        2 => s.attach_box(id, 2. * r, 0.5 * r, 0., 0., 0., d, 0.6, 0.),
+                        3 => s.attach_rounded_box(id, r, 0.5 * r, 0.25 * r, d, 0.6, 0.),
+                        _ => s.attach_polygon(
+                            id,
+                            &[-r, -r, r, -r, 1.5 * r, 0., 0., 1.5 * r, -r, r],
+                            0.,
+                            d,
+                            0.6,
+                            0.,
+                        ),
+                    }
                 }
             }
             ("Benchmark", "Many Tumblers") => {
@@ -160,8 +189,7 @@ impl Sample {
                 let id = s.add_box(0., 0.8, 0.5, 0.5, 1.);
                 s.set_safety_factor(id, 0.1);
             }
-            ("Continuous", "Wave Drop" | "Rough Wave Drop" | "Polygon Chains")
-            | ("Geometry", "Chain Builder") => {
+            ("Continuous", "Wave Drop" | "Rough Wave Drop" | "Polygon Chains") => {
                 let mut v = vec![];
                 for j in (0..=64).rev() {
                     let x = j as f32 * 0.5 - 16.;
@@ -183,6 +211,10 @@ impl Sample {
                     };
                     s.set_linear_velocity(id, 0., -45.);
                 }
+            }
+            ("Geometry", "Chain Builder") => {
+                a.home = [0., 0., 0.5];
+                a.chain_outline(false);
             }
             ("Geometry", "Convex Hull") => {
                 a.home = [0., 0., 12.];
@@ -278,8 +310,39 @@ impl Sample {
             }
             _ => {}
         }
-        a.gravity = s.get_gravity()[1];
+        a.gravity = a.sim.get_gravity()[1];
         a
+    }
+    pub fn chain_outline(&mut self, merged: bool) {
+        use box2d_rust::{
+            chain_builder::compute_chains,
+            geometry::{make_box, make_offset_box},
+            math_functions::{Vec2, ROT_IDENTITY},
+        };
+        self.merged = merged;
+        self.lines.clear();
+        self.points.clear();
+        let shapes = [
+            make_box(0.5, 0.1),
+            make_offset_box(0.2, 0.1, Vec2 { x: 0., y: 0.2 }, ROT_IDENTITY),
+        ];
+        let loops = if merged {
+            compute_chains(&shapes, 0.).chains
+        } else {
+            shapes
+                .iter()
+                .map(|p| p.vertices[..p.count as usize].to_vec())
+                .collect()
+        };
+        for points in loops {
+            for (i, p) in points.iter().enumerate() {
+                let q = points[(i + 1) % points.len()];
+                self.lines.push([p.x, p.y, q.x, q.y]);
+                if merged {
+                    self.points.push([p.x, p.y]);
+                }
+            }
+        }
     }
     pub fn advance(&mut self, keys: [bool; 3], frame: u64, substeps: i32) {
         let s = &mut self.sim;
@@ -312,19 +375,40 @@ impl Sample {
             s.revolute_set_motor_speed(0, if keys[0] { 25. } else { -12. });
             s.revolute_set_motor_speed(1, if keys[1] { -25. } else { 12. });
         }
-        if !self.water.is_empty() {
-            let p = s.positions();
-            for &(i, r) in &self.water {
-                let d = p[3 * i + 1] - 5.;
-                if d >= r {
-                    continue;
-                }
-                let cos = (d / r).max(-1.);
-                let sin = (1. - cos * cos).sqrt();
-                let area = r * r * (box2d_rust::math_functions::atan2(sin, cos) - sin * cos);
-                let v = s.get_linear_velocity(i);
-                s.apply_force_to_center(i, -area * 2. * v[0], area * (10. - 2. * v[1]), true);
+        if self.name == "Buoyancy" {
+            let [level, density, current] = self.water;
+            s.buoyancy_step(level, density, current, self.wake);
+            self.wake = false;
+        }
+        match (self.group, self.name) {
+            ("Bodies", "Kinematic") => s.set_target_transform(
+                0,
+                4. * time.cos(),
+                2. * (2. * time).sin(),
+                2. * time,
+                DT,
+                true,
+            ),
+            ("Joints", "Motor Joint") => {
+                let t = time + DT;
+                s.set_target_transform(1, 6. * (2. * t).sin(), 8. + 4. * t.sin(), 2. * t, DT, true);
             }
+            ("Shapes", "Wind") => {
+                for i in 1..=10 {
+                    s.apply_wind_to_body(
+                        i,
+                        6. + 0.5 * (time * 3.).sin(),
+                        0.5 * (time * 4.).cos(),
+                        1.,
+                        0.75,
+                        true,
+                    );
+                }
+            }
+            ("Benchmark", "Shape Distance") => {
+                s.set_transform(1, 1.3 * time.cos(), 1.3 * time.sin(), time);
+            }
+            _ => {}
         }
         s.step(DT, substeps);
         if self.mover.is_some() {
@@ -332,6 +416,44 @@ impl Sample {
             self.mover = Some([p[0], p[1]]);
         }
         match (self.group, self.name) {
+            ("Events", _) => {
+                for (total, n) in self.events.iter_mut().zip(s.event_counts()) {
+                    *total += n as u64;
+                }
+                let [start, end, hits, enter, exit] = self.events;
+                self.info = format!(
+                    "Contacts +{start} / -{end}    Hits {hits}    Sensors +{enter} / -{exit}"
+                );
+                self.points = s
+                    .hit_events()
+                    .chunks_exact(3)
+                    .map(|v| [v[0], v[1]])
+                    .collect();
+            }
+            ("Collision", "Overlap World") => {
+                let x = 10. * time.cos();
+                let y = 9. + 6. * time.sin();
+                let r = 4.;
+                let hits = s.overlap_shape_hits(x, y, &[0., 0.], r);
+                self.info = format!("{} overlaps", hits.len());
+                self.lines.clear();
+                self.points.clear();
+                let poses = s.positions();
+                for i in hits {
+                    if let Some(p) = poses.get(3 * i.max(0) as usize..).filter(|p| p.len() >= 2) {
+                        self.points.push([p[0], p[1]]);
+                    }
+                }
+                let f = |i: i32| {
+                    let a = std::f32::consts::TAU * i as f32 / 48.;
+                    (x + r * a.cos(), y + r * a.sin())
+                };
+                for i in 0..48 {
+                    let (x, y) = f(i);
+                    let (u, v) = f(i + 1);
+                    self.lines.push([x, y, u, v]);
+                }
+            }
             ("Geometry", "Convex Hull") => {
                 if frame % 60 == 0 {
                     box2d_wasm::geometry_hull_key(71);

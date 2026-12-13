@@ -87,8 +87,8 @@ impl BitSet {
     /// Count the number of set bits. (b2CountSetBits, from table.c)
     pub fn count_set_bits(&self) -> i32 {
         let mut pop_count = 0;
-        for i in 0..self.block_count as usize {
-            pop_count += pop_count64(self.blocks[i]);
+        for &block in &self.blocks[..self.block_count as usize] {
+            pop_count += pop_count64(block);
         }
         pop_count
     }

@@ -393,8 +393,8 @@ pub fn world_get_counters(world: &World) -> Counters {
     // stack_used, byte_count, and task_count stay zero: no arena allocator,
     // no global allocation tracking, no task system in the serial port.
 
-    for i in 0..world.worker_count as usize {
-        s.recycled_contact_count += world.task_contexts[i].recycled_contact_count;
+    for ctx in &world.task_contexts[..world.worker_count as usize] {
+        s.recycled_contact_count += ctx.recycled_contact_count;
     }
 
     for i in 0..GRAPH_COLOR_COUNT as usize {

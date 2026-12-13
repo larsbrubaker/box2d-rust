@@ -163,8 +163,8 @@ fn r_proxy(r: &mut SnapReader) -> ShapeProxy {
     let mut proxy = ShapeProxy::default();
     let count = r.r_i32().clamp(0, crate::hull::MAX_POLYGON_VERTICES as i32);
     proxy.count = count;
-    for i in 0..count as usize {
-        proxy.points[i] = r_vec2(r);
+    for p in &mut proxy.points[..count as usize] {
+        *p = r_vec2(r);
     }
     proxy.radius = r.r_f32();
     proxy

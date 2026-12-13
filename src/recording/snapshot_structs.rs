@@ -487,11 +487,11 @@ pub(crate) fn ser_contact_sim(buf: &mut Vec<u8>, c: &ContactSim) {
     rec_w_f32(buf, c.tangent_speed);
     rec_w_u32(buf, c.sim_flags);
     rec_w_u16(buf, c.cache.count);
-    for i in 0..3 {
-        rec_w_u8(buf, c.cache.index_a[i]);
+    for index in c.cache.index_a {
+        rec_w_u8(buf, index);
     }
-    for i in 0..3 {
-        rec_w_u8(buf, c.cache.index_b[i]);
+    for index in c.cache.index_b {
+        rec_w_u8(buf, index);
     }
 }
 

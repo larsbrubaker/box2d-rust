@@ -21,11 +21,11 @@ The determinism scenes support saving and restoring a frame.
 - The engine still uses the earlier serial solver, restitution, tree and chain
   implementations. Upstream task scheduling, SIMD dispatch, cache changes,
   deferred restitution and several validation and lifecycle fixes remain outstanding.
-- Dynamic Mover, Ghost Culling, Chain Builder, Locked Joints, Motion Lock Joint,
+- Dynamic Mover, Ghost Culling, Locked Joints, Motion Lock Joint,
   Theo Jansen and Desk Lamp use simplified mechanisms. The new pogo and motion
-  lock constraints and chain editing API are not implemented.
-- Buoyancy uses circular segment displacement for disks. The general upstream
-  buoyancy API and its capsule and rounded polygon support remain outstanding.
+  lock constraints are not implemented.
+- Buoyancy uses the upstream force and drag calculations. The sample uses a
+  fixed pentagon for irregular gravel and reduced benchmark counts.
 - Several collision, restitution, continuous and issue scenes illustrate the
   scenario with smaller setups. Replay loops in-memory snapshots of a built-in
   scene. The full recording viewer, sample-specific editor panels, event handling,

@@ -220,8 +220,8 @@ impl BroadPhase {
             }
 
             let mut total_set_bits = 0;
-            for i in 0..BODY_TYPE_COUNT {
-                total_set_bits += self.moved_proxies[i].count_set_bits();
+            for proxies in &self.moved_proxies {
+                total_set_bits += proxies.count_set_bits();
             }
             debug_assert!(total_set_bits == self.move_array.len() as i32);
         }
