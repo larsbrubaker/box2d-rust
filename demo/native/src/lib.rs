@@ -9,6 +9,7 @@ mod determinism;
 mod events;
 mod fluids;
 mod joint_controls;
+mod layouts;
 mod playback;
 mod polygon_chains;
 mod recipe;
@@ -21,6 +22,8 @@ mod stacking;
 mod tests;
 mod thin_plate;
 mod tree;
+#[cfg(test)]
+mod upstream;
 mod view;
 mod wave;
 mod world_samples;
@@ -183,11 +186,7 @@ impl Studio {
         self.scroll = i.saturating_sub(self.rows() / 2);
         self.browse = false;
         self.sample = samples::Sample::new(g, i);
-        self.substeps = match self.name() {
-            "Desk Lamp" => 8,
-            "Cart" => 12,
-            _ => 4,
-        };
+        self.substeps = self.sample.default_substeps();
         self.home = self.sample.home;
         self.camera = self.home;
         self.steps = 0;

@@ -90,16 +90,14 @@ impl Pass {
             return 0;
         }
         let size = blocks.len().div_ceil(n);
+        let workers = buffers.len();
         let buffers = &mut buffers[..blocks.len().div_ceil(size)];
-        std::thread::scope(|scope| {
-            let input = &*states;
-            let mut jobs = blocks.chunks_mut(size).zip(buffers.iter_mut());
-            let (first, out) = jobs.next().unwrap();
-            for (chunk, out) in jobs {
-                scope.spawn(move || self.run(chunk, &mut Buffered { states: input, out }, context));
-            }
-            self.run(first, &mut Buffered { states: input, out }, context);
-        });
+        let input = &*states;
+        crate::tasks::for_jobs(
+            workers,
+            blocks.chunks_mut(size).zip(buffers.iter_mut()),
+            |(chunk, out)| self.run(chunk, &mut Buffered { states: input, out }, context),
+        );
         commit(buffers, states);
         buffers.len() as i32
     }
@@ -148,6 +146,7 @@ pub(crate) fn joints(
         return 0;
     }
     let size = joints.len().div_ceil(n);
+    let workers = buffers.len();
     let buffers = &mut buffers[..joints.len().div_ceil(size)];
     let solve = |chunk: &mut [JointSim], out: &mut Writes| {
         for joint in chunk {
@@ -179,14 +178,11 @@ pub(crate) fn joints(
             }
         }
     };
-    std::thread::scope(|scope| {
-        let mut jobs = joints.chunks_mut(size).zip(buffers.iter_mut());
-        let (first, out) = jobs.next().unwrap();
-        for (chunk, out) in jobs {
-            scope.spawn(move || solve(chunk, out));
-        }
-        solve(first, out);
-    });
+    crate::tasks::for_jobs(
+        workers,
+        joints.chunks_mut(size).zip(buffers.iter_mut()),
+        |(chunk, out)| solve(chunk, out),
+    );
     commit(buffers, states);
     buffers.len() as i32
 }

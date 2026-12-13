@@ -37,7 +37,7 @@ impl Wave {
     pub fn new(s: &mut SimWorld, rough: bool) -> Self {
         Self::seeded(s, rough, 0)
     }
-    fn seeded(s: &mut SimWorld, rough: bool, requested: u32) -> Self {
+    pub(crate) fn seeded(s: &mut SimWorld, rough: bool, requested: u32) -> Self {
         let mut a = Self {
             rough,
             amplitude: if rough { 0.015 } else { 0.5 },

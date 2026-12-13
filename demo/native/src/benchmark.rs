@@ -10,7 +10,7 @@ pub fn panel(name: &str, s: &mut SimWorld) -> Option<Box<dyn Controls>> {
     match name {
         "Queries" => Some(Box::new(queries::Batch::mixed(s))),
         "Cast" => Some(Box::new(queries::Batch::cast(s))),
-        "Shape Distance" => Some(Box::new(distance::Distances::new(s))),
+        "Shape Distance" => Some(Box::new(distance::Distances::new())),
         "Many Tumblers" => Some(Box::new(Tumblers::new(s))),
         "Capacity" => Some(Box::new(Capacity::default())),
         "Sleep" => Some(Box::new(Sleep::new(s))),
@@ -389,7 +389,11 @@ mod tests {
             ("Kinematic", 1, 1),
             ("Barrel", 401, 3001),
             ("Compounds", 401, 3001),
-            ("Barrel 2.4", 133, 3383),
+            (
+                "Barrel 2.4",
+                if cfg!(target_env = "msvc") { 133 } else { 3383 },
+                3383,
+            ),
             ("Junkyard", 402, 8002),
             ("Washer", 402, 8102),
             ("Tumbler", 402, 2027),
@@ -397,7 +401,7 @@ mod tests {
             ("Buoyancy", 401, 8001),
             ("Many Tumblers", 5, 362),
             ("Sensor", 1, 1),
-            ("Shape Distance", 2, 2),
+            ("Shape Distance", 0, 0),
             ("Capacity", 1, 1),
             ("Rain", 1, 1),
         ] {

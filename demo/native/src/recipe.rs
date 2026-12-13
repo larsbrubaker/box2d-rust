@@ -61,6 +61,21 @@ pub fn apply(s: &mut SimWorld, bytes: &[u8]) {
                     num(5) as f32,
                 );
             }
+            "attach_capsule_mat" => {
+                s.attach_capsule_mat(
+                    num(1) as usize,
+                    num(2) as f32,
+                    num(3) as f32,
+                    num(4) as f32,
+                    num(5) as f32,
+                    num(6) as f32,
+                    num(7) as f32,
+                    num(8) as f32,
+                    num(9) as f32,
+                    num(10) as f32,
+                    num(11) as f32,
+                );
+            }
             "add_capsule" => {
                 s.add_capsule(
                     num(1) as f32,
@@ -491,7 +506,11 @@ pub fn apply(s: &mut SimWorld, bytes: &[u8]) {
                 s.set_mass_data_scale(num(1) as usize, num(2) as f32);
             }
             "set_motion_locks" => {
-                s.set_motion_locks(num(1) as usize, b(2), b(3), b(4));
+                let body = num(1) as usize;
+                s.set_motion_locks(body, false, false, b(4));
+                if b(2) || b(3) {
+                    s.add_motion_lock(0, body, b(2), b(3), false);
+                }
             }
             "set_restitution_threshold" => {
                 s.set_restitution_threshold(num(1) as f32);

@@ -103,7 +103,22 @@ impl SimWorld {
                         false,
                     );
                 }
-                self.add_hinge_joint(b, chassis, p4.x, p4.y + 8.);
+                self.add_revolute_joint(
+                    b,
+                    chassis,
+                    p4.x,
+                    p4.y + 8.,
+                    false,
+                    0.,
+                    0.,
+                    false,
+                    0.,
+                    0.,
+                    false,
+                    0.,
+                    0.,
+                    false,
+                );
             }
         }
     }

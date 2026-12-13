@@ -382,6 +382,13 @@ pub fn prepare_revolute_joint(world: &World, base: &mut JointSim, context: &Step
         joint.motor_impulse = 0.0;
         joint.lower_impulse = 0.0;
         joint.upper_impulse = 0.0;
+    } else {
+        // A shorter step or smaller torque cap can make the cached impulse
+        // exceed the new budget, even by just one rounding unit.
+        let spring = context.h * joint.max_spring_torque;
+        joint.spring_impulse = clamp_float(joint.spring_impulse, -spring, spring);
+        let motor = context.h * joint.max_motor_torque;
+        joint.motor_impulse = clamp_float(joint.motor_impulse, -motor, motor);
     }
 }
 

@@ -257,18 +257,15 @@ pub fn overlap_sensors(world: &mut crate::world::World) {
         run(0, &mut world.sensors, &mut tasks[0]);
     } else {
         let size = sensor_count.div_ceil(n);
-        std::thread::scope(|scope| {
-            let mut jobs = world
+        crate::tasks::for_jobs(
+            tasks.len(),
+            world
                 .sensors
                 .chunks_mut(size)
                 .zip(tasks.iter_mut())
-                .enumerate();
-            let (_, (first, task)) = jobs.next().unwrap();
-            for (i, (chunk, task)) in jobs {
-                scope.spawn(move || run(i * size, chunk, task));
-            }
-            run(0, first, task);
-        });
+                .enumerate(),
+            |(i, (chunk, task))| run(i * size, chunk, task),
+        );
         world.task_count += n as i32;
         let (first, others) = tasks[..n].split_first_mut().unwrap();
         for task in others {

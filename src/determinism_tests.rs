@@ -358,3 +358,56 @@ fn sensor_workers_publish_in_id_order() {
         assert!(parallel.task_count > 1);
     }
 }
+
+#[test]
+fn split_during_joint_solve() {
+    use crate::joint::destroy_joint;
+    use crate::recording::hash_world_state_deep;
+    let build = |workers| {
+        let mut def = default_world_def();
+        def.worker_count = workers;
+        let mut w = World::new(&def);
+        let mut bd = default_body_def();
+        bd.type_ = BodyType::Dynamic;
+        let mut joint = default_revolute_joint_def();
+        joint.base.local_frame_a.p.x = 0.5;
+        joint.base.local_frame_b.p.x = -0.5;
+        let mut ids = Vec::new();
+        let mut cuts = Vec::new();
+        for i in 0..2200 {
+            bd.position = to_pos(Vec2 { x: i as f32, y: 0. });
+            let id = create_body(&mut w, &bd);
+            create_polygon_shape(&mut w, id, &default_shape_def(), &make_square(0.25));
+            if let Some(prev) = ids.last() {
+                joint.base.body_id_a = *prev;
+                joint.base.body_id_b = id;
+                let link = create_revolute_joint(&mut w, &joint);
+                if i % 550 == 0 {
+                    cuts.push(link)
+                }
+            }
+            ids.push(id);
+        }
+        for link in cuts {
+            destroy_joint(&mut w, link, true)
+        }
+        w.split_island_id = w.bodies[(ids[0].index1 - 1) as usize].island_id;
+        world_step(&mut w, 1. / 60., 2);
+        let islands: Vec<_> = ids
+            .iter()
+            .map(|id| w.bodies[(id.index1 - 1) as usize].island_id)
+            .collect();
+        for chunk in islands.chunks(550) {
+            assert!(chunk.iter().all(|id| *id == chunk[0]));
+        }
+        assert_eq!(
+            islands
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            4
+        );
+        (islands, hash_world_state_deep(&w))
+    };
+    assert_eq!(build(1), build(4));
+}

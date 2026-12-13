@@ -18,7 +18,7 @@ use box2d_rust::{
 const TERRAIN_0:&str=concat!("M -34.395834,201.08333 H 293.68751 v -47.625 h -2.64584 l -10.58333,7.9375 -13.22916,7.9375 -13.24648,5.29167 ","-31.73269,7.9375 -21.16667,2.64583 -23.8125,13.22919 -15.875,2e-5 0,-6.61461 -17.19792,2e-5 v 2.64582 h ","-17.19791 v -1.32292 h -3.96875 v -1.32292 h -3.96875 v -1.32292 h -3.96875 v -1.32291 h -3.96875 v -1.32292 h ","-3.96875 v -1.32292 h -3.96875 v -1.32291 h -3.968754 v -1.32292 h -3.96875 v -1.32292 h -3.968751 v -1.32291 h ","-3.96875 v -1.32292 h -3.96875 v -1.32292 h -3.96875 v -1.32291 h -3.96875 v -1.32292 h -3.96875 v -1.32292 h ","-3.968751 v -1.32291 h -3.96875 l -2e-6,-1.32294 H 52.916669 L 39.6875,177.27083 h -5.291667 l ","-7.937499,5.29167 H 15.875001 l -47.625002,-50.27083 v -26.45834 h -2.645834 l 10e-7,95.25");
 const TERRAIN_1:&str=concat!("M 2.6458333,201.08333 H 399.52085 v -23.8125 h -23.8125 l 21.16667,18.52084 -232.83335,-1e-5 -0.0575,2.64584 h ","-5.29166 v -2.64583 l -7.86855,-1e-5 -0.0114,-2.64583 h -2.64583 l -2.64583,2.64584 h -7.9375 l ","-2.64584,2.64583 -2.58891,-2.64584 -10.64031,2e-5 v -2.64583 l -7.9375,0 v -2.64584 l -7.9375,0 v -2.64583 l ","-7.9375,0 v -2.64583 l -7.9375,0 v -2.64583 l -7.937501,-1e-5 v -2.64584 l -7.9375,1e-5 v -2.64583 l ","-7.937501,-2e-5 V 174.625 l -7.937501,1e-5 v -2.64584 l -5.291669,0 -7.9375,-2.64584 -7.9375,-2.64583 ","-5.291667,-5.29167 H 21.166667 L 13.229167,158.75 5.2916668,153.45833 H 2.6458334 l -10e-8,47.625");
 // The sample uses only line, horizontal and vertical commands.
-fn terrain(path: &str, dx: f32) -> Vec<f32> {
+pub(crate) fn terrain(path: &str, dx: f32) -> Vec<f32> {
     let mut points = vec![];
     let (mut x, mut y) = (0f32, 0f32);
     let mut op = "M";
@@ -34,7 +34,7 @@ fn terrain(path: &str, dx: f32) -> Vec<f32> {
                 x = a;
                 y = values.next().unwrap();
             }
-            "l" => {
+            "l" | "m" => {
                 x += a;
                 y += values.next().unwrap();
             }
@@ -141,71 +141,8 @@ impl DynamicMover {
             Vec2 { x: 70., y: 0. },
         );
         s.joints.push(drive);
-        let left = s.add_body(0., 0., 0., 0);
-        s.body_set_name(left, "svg");
-        s.attach_chain(left, &terrain(TERRAIN_0, -50.), true);
-        let right = s.add_body(98., 0., 0., 0);
-        s.attach_chain(right, &terrain(TERRAIN_1, 0.), true);
-        let mut prev = left;
-        for i in 0..50 {
-            let b = s.add_body(48.7 + 0.5 + i as f32, 9.2, 0., 2);
-            s.set_angular_damping(b, 0.2);
-            s.attach_box(b, 0.55, 0.125, 0., 0., 0., 1., 0.6, 0.);
-            s.add_revolute_joint(
-                prev,
-                b,
-                48.7 + i as f32,
-                9.2,
-                false,
-                0.,
-                0.,
-                true,
-                0.,
-                10.,
-                true,
-                3.,
-                0.8,
-                false,
-            );
-            prev = b;
-        }
-        s.add_revolute_joint(
-            prev,
-            right,
-            48.7 + 50.,
-            9.2,
-            false,
-            0.,
-            0.,
-            true,
-            0.,
-            10.,
-            true,
-            3.,
-            0.8,
-            false,
-        );
-        let mut dynamic = default_shape_def();
-        dynamic.filter.category_bits = 4;
-        let mut ball = dynamic;
-        ball.material.restitution = 0.7;
-        ball.material.rolling_resistance = 0.2;
-        for i in 0..5 {
-            let idx = s.add_body(7., 7. + 0.5 * i as f32, 0., 2);
-            let b = s.body_id_at(idx);
-            create_circle_shape(
-                &mut s.world,
-                b,
-                &ball,
-                &Circle {
-                    center: VEC2_ZERO,
-                    radius: 0.25,
-                },
-            );
-        }
-        let elevator = s.add_body(112., 6., 0., 1);
-        let b = s.body_id_at(elevator);
-        let lift = create_polygon_shape(&mut s.world, b, &dynamic, &make_box(2., 0.1));
+        let right = terrain_and_bridge(s, false);
+        let (elevator, lift, dynamic) = balls_and_lift(s);
         world_set_pre_solve_callback(
             &mut s.world,
             Some(one_way),
@@ -441,5 +378,119 @@ impl DynamicMover {
             self.spring_velocity = 0.;
         }
         mover_joint_set_linear_velocity(w, self.motor, self.velocity);
+    }
+}
+
+fn terrain_and_bridge(s: &mut SimWorld, geometric: bool) -> usize {
+    let left = s.add_body(0., 0., 0., 0);
+    s.body_set_name(left, "svg");
+    s.attach_chain(left, &terrain(TERRAIN_0, -50.), true);
+    let right = s.add_body(98., 0., 0., 0);
+    s.attach_chain(right, &terrain(TERRAIN_1, 0.), true);
+    if geometric {
+        let friend = s.add_body(32., 4.5, 0., 0);
+        let id = s.body_id_at(friend);
+        let mut shape = default_shape_def();
+        shape.filter.category_bits = 2;
+        let sid = create_capsule_shape(
+            &mut s.world,
+            id,
+            &shape,
+            &Capsule {
+                center1: FOOT,
+                center2: neg(FOOT),
+                radius: 0.3,
+            },
+        );
+        let index = s.track_shape(sid);
+        s.shape_set_plane_user_data(index, 0.025, false);
+    }
+    let mut prev = left;
+    for i in 0..50 {
+        let b = s.add_body(48.7 + 0.5 + i as f32, 9.2, 0., 2);
+        s.set_angular_damping(b, 0.2);
+        s.attach_box(b, 0.55, 0.125, 0., 0., 0., 1., 0.6, 0.);
+        s.add_revolute_joint(
+            prev,
+            b,
+            48.7 + i as f32,
+            9.2,
+            false,
+            0.,
+            0.,
+            true,
+            0.,
+            10.,
+            true,
+            3.,
+            0.8,
+            false,
+        );
+        prev = b;
+    }
+    s.add_revolute_joint(
+        prev,
+        right,
+        48.7 + 50.,
+        9.2,
+        false,
+        0.,
+        0.,
+        true,
+        0.,
+        10.,
+        true,
+        3.,
+        0.8,
+        false,
+    );
+
+    right
+}
+
+fn balls_and_lift(s: &mut SimWorld) -> (usize, ShapeId, ShapeDef) {
+    let mut dynamic = default_shape_def();
+    dynamic.filter.category_bits = 4;
+    let mut ball = dynamic;
+    ball.material.restitution = 0.7;
+    ball.material.rolling_resistance = 0.2;
+    for i in 0..5 {
+        let idx = s.add_body(7., 7. + 0.5 * i as f32, 0., 2);
+        let b = s.body_id_at(idx);
+        create_circle_shape(
+            &mut s.world,
+            b,
+            &ball,
+            &Circle {
+                center: VEC2_ZERO,
+                radius: 0.25,
+            },
+        );
+    }
+    let elevator = s.add_body(112., 6., 0., 1);
+    let b = s.body_id_at(elevator);
+    let lift = create_polygon_shape(&mut s.world, b, &dynamic, &make_box(2., 0.1));
+
+    (elevator, lift, dynamic)
+}
+
+impl SimWorld {
+    pub fn geometric_course(&mut self) -> usize {
+        let right = terrain_and_bridge(self, true);
+        let (elevator, lift, dynamic) = balls_and_lift(self);
+        let index = self.track_shape(lift);
+        self.shape_set_plane_user_data(index, 0.1, true);
+        for i in 0..10 {
+            let idx = self.add_body(140., (2. * i as f32 + 1.) * 0.25 + 1., 0., 2);
+            let b = self.body_id_at(idx);
+            create_polygon_shape(&mut self.world, b, &dynamic, &make_box(0.25, 0.25));
+        }
+        let paddle = self.add_body(160., 5., 0., 2);
+        self.attach_box(paddle, 0.1, 4., 0., 0., 0., 1., 0.6, 0.);
+        self.add_revolute_joint(
+            right, paddle, 160., 9., false, 0., 0., true, 1., 500., false, 0., 0., false,
+        );
+        self.mover_spawn(0., 8.);
+        elevator
     }
 }

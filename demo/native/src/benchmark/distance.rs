@@ -15,10 +15,10 @@ pub struct Distances {
     draw: usize,
     best: f64,
     summary: String,
-    lines: [[f32; 4]; 2],
+    lines: Vec<[f32; 4]>,
 }
 impl Distances {
-    pub fn new(s: &mut SimWorld) -> Self {
+    pub fn new() -> Self {
         let mut pts = [Vec2 { x: 0.5, y: 0. }; 8];
         let q = make_rot(2. * PI / 8.);
         for i in 1..8 {
@@ -43,18 +43,13 @@ impl Distances {
         let pairs: Vec<_> = (0..if DEBUG { 100 } else { 10000 })
             .map(|_| [xf(-0.1, 0.1), xf(0.25, 2.)])
             .collect();
-        let points: Vec<_> = pts.iter().flat_map(|v| [v.x, v.y]).collect();
-        for (t, r) in pairs[0].iter().zip([0., 0.1]) {
-            let b = s.add_body(t.p.x, t.p.y, 0., 1);
-            s.attach_polygon(b, &points, r, 1., 0.6, 0.);
-        }
         Self {
             pairs,
             input,
             draw: 0,
             best: f64::INFINITY,
             summary: String::new(),
-            lines: [[0.; 4]; 2],
+            lines: vec![],
         }
     }
 }
@@ -71,7 +66,7 @@ impl Controls for Distances {
     }
     fn after_step(
         &mut self,
-        s: &mut SimWorld,
+        _: &mut SimWorld,
         _: i32,
         info: &mut String,
         points: &mut Vec<[f32; 2]>,
@@ -100,26 +95,30 @@ impl Controls for Distances {
             iterations as f32 / n as f32
         );
         let pair = self.pairs[self.draw];
-        for (i, t) in pair.into_iter().enumerate() {
-            s.set_transform(
-                i,
-                t.p.x,
-                t.p.y,
-                box2d_rust::math_functions::rot_get_angle(t.q),
-            );
+        self.lines.clear();
+        for (t, proxy) in pair
+            .into_iter()
+            .zip([&self.input.proxy_a, &self.input.proxy_b])
+        {
+            let verts = &proxy.points[..proxy.count as usize];
+            for (&p, &q) in verts.iter().zip(verts.iter().cycle().skip(1)) {
+                let a = transform_point(t, p);
+                let b = transform_point(t, q);
+                self.lines.push([a.x, a.y, b.x, b.y]);
+            }
         }
         let a = transform_point(pair[0], result.point_a);
         let b = transform_point(pair[0], result.point_b);
         let normal = rotate_vector(pair[0].q, result.normal);
-        self.lines = [
+        self.lines.extend([
             [a.x, a.y, b.x, b.y],
             [a.x, a.y, a.x + 0.5 * normal.x, a.y + 0.5 * normal.y],
-        ];
+        ]);
         points.clear();
         points.extend([[a.x, a.y], [b.x, b.y]]);
     }
     fn overlay(&self, lines: &mut Vec<[f32; 4]>) {
         lines.clear();
-        lines.extend(self.lines);
+        lines.extend_from_slice(&self.lines);
     }
 }

@@ -1,31 +1,38 @@
 //! Live controls and simulation hooks for the Shapes catalog.
-use super::{fluids::Random, samples::Controls, Key, SimWorld, DT};
+use super::{fluids::Random, samples::Controls, Key, SimWorld};
 use std::f32::consts::{PI, TAU};
 
-pub fn panel(name: &str, _s: &mut SimWorld) -> Option<Box<dyn Controls>> {
+pub fn panel(name: &str, s: &mut SimWorld) -> Option<Box<dyn Controls>> {
     Some(match name {
         "Compound Shapes" => Box::new(Compound {
             draw: false,
             lines: vec![],
         }),
         "Chain Shape" | "Chain Segment" => Box::new(Launch::new(name == "Chain Segment")),
-        "Wind" => Box::new(Wind {
-            kind: 1,
-            wind: [6., 0.],
-            drag: 1.,
-            lift: 0.75,
-            bodies: (1..=10).collect(),
-            noise: [0.; 2],
-            rng: Random(12345),
-        }),
+        "Wind" => {
+            let mut w = Wind {
+                kind: 1,
+                wind: [6., 0.],
+                drag: 1.,
+                lift: 0.75,
+                bodies: vec![],
+                noise: [0.; 2],
+                rng: Random(12345),
+            };
+            w.rebuild(s, 10);
+            Box::new(w)
+        }
         "Tangent Speed" => Box::new(Belt {
             friction: 0.6,
             resistance: 0.3,
             balls: vec![],
         }),
         "Modify Geometry" => Box::new(Modify { kind: 0, scale: 1. }),
-        "Recreate Static" => Box::new(Ground(1)),
-        "Rolling Resistance" => Box::new(Rolling(None)),
+        "Recreate Static" => Box::new(Ground(None)),
+        "Rolling Resistance" => {
+            Rolling::build(s, 0.);
+            Box::new(Rolling(None))
+        }
         "Explosion" => Box::new(Blast {
             params: [7., 3., 10.],
             angle: 0.,
@@ -159,12 +166,15 @@ impl Controls for Belt {
         }
     }
 }
-struct Ground(usize);
+struct Ground(Option<usize>);
 impl Controls for Ground {
     fn before_step(&mut self, s: &mut SimWorld, _: [bool; 4], _: u64, _: &mut Vec<[f32; 4]>) {
-        s.destroy_body(self.0);
-        self.0 = s.add_body(0., 0., 0., 0);
-        s.attach_segment_invoke(self.0, -10., 0., 10., 0.);
+        if let Some(old) = self.0.take() {
+            s.destroy_body(old);
+        }
+        let ground = s.add_body(0., 0., 0., 0);
+        self.0 = Some(ground);
+        s.attach_segment_invoke(ground, -10., 0., 10., 0.);
     }
 }
 struct Rolling(Option<f32>);
@@ -186,6 +196,11 @@ impl Controls for Rolling {
             return;
         };
         *s = SimWorld::new(-10.);
+        Self::build(s, lift);
+    }
+}
+impl Rolling {
+    fn build(s: &mut SimWorld, lift: f32) {
         for i in 0..20 {
             let y = 2. * i as f32;
             s.add_segment(-40., y, 40., y + lift);
@@ -283,7 +298,7 @@ impl Controls for Blast {
         true
     }
     fn before_step(&mut self, s: &mut SimWorld, _: [bool; 4], _: u64, _: &mut Vec<[f32; 4]>) {
-        self.angle += 60. * PI / 180. * DT;
+        self.angle += 60. * PI / 180. / 60.;
         if self.angle > PI {
             self.angle -= TAU;
         }

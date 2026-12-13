@@ -43,6 +43,7 @@ pub mod shape;
 pub mod solver;
 pub mod solver_set;
 pub mod table;
+mod tasks;
 pub mod timer;
 pub mod types;
 pub mod weld_joint;

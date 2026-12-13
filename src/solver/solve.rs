@@ -104,284 +104,29 @@ pub fn solve(world: &mut World, context: &StepContext) {
         task_context.has_hit_events = false;
     }
 
-    // Split an awake island. The C enqueues b2SplitIslandTask to run
-    // concurrently with the constraint solve and finishes it before body
-    // finalization; the driver runs it inline here. Timing still goes to
-    // split_islands (b2SplitIslandTask) and is also nested in solver_setup
-    // when the split runs synchronously during setup.
-    if world.split_island_id != NULL_INDEX {
-        let split_ticks = get_ticks();
-        let split_id = world.split_island_id;
-        crate::island::split_island(world, split_id);
-        world.split_island_id = NULL_INDEX;
-        world.profile.split_islands += get_milliseconds(split_ticks);
-    }
-
-    world.profile.solver_setup = get_milliseconds_and_reset(&mut setup_ticks);
-
-    // Constraint solve wall time (prepare → store impulses), matching C's
-    // profile.constraints around b2SolverTask.
-    let mut constraint_ticks = get_ticks();
-    let mut ticks = get_ticks();
-
-    // === Prepare constraints ===
-    // (stage b2_stagePrepareJoints: colored joints in ascending color order)
-    for color_index in 0..OVERFLOW_INDEX {
-        prepare_color_joints(world, color_index, context);
-    }
-
-    // (stage b2_stagePrepareContacts: colored contacts run the wide kernels;
-    // the overflow color runs the scalar kernels below)
-    let mut wide_constraints: Vec<Vec<ContactConstraintWide>> =
-        (0..OVERFLOW_INDEX).map(|_| Vec::new()).collect();
-    for color_index in 0..OVERFLOW_INDEX as usize {
-        let count = world.constraint_graph.colors[color_index]
-            .contact_sims
-            .len();
-        wide_constraints[color_index]
-            .resize(wide_block_count(count), ContactConstraintWide::default());
-    }
-    let mut overflow_constraints: Vec<ContactConstraint> = Vec::new();
-    overflow_constraints.resize(
-        world.constraint_graph.colors[OVERFLOW_INDEX as usize]
-            .contact_sims
-            .len(),
-        ContactConstraint::default(),
-    );
-
-    let enable_softening = world.enable_contact_softening;
-    let contact_hertz = world.contact_hertz;
-    let contact_damping_ratio = world.contact_damping_ratio;
-    for color_index in 0..OVERFLOW_INDEX as usize {
-        let contacts = &world.constraint_graph.colors[color_index].contact_sims;
-        let states = &world.solver_sets[AWAKE_SET as usize].body_states;
-        world.task_count += for_chunks(
-            &mut wide_constraints[color_index],
-            world.worker_count,
-            1024 / LANES,
-            1,
-            |offset, chunk| {
-                let start = offset * LANES;
-                let end = (start + chunk.len() * LANES).min(contacts.len());
-                prepare_contacts_wide(
-                    chunk,
-                    &contacts[start..end],
-                    states,
-                    context,
-                    enable_softening,
-                    contact_hertz,
-                    contact_damping_ratio,
-                );
+    // The split and the solver can share the worker pool. Publish the new
+    // islands only after the constraints finish, before sizing the sleep bits.
+    let split_id = std::mem::replace(&mut world.split_island_id, NULL_INDEX);
+    if split_id == NULL_INDEX {
+        world.profile.solver_setup = get_milliseconds_and_reset(&mut setup_ticks);
+        solve_constraints(world, context);
+    } else {
+        use crate::island::SplitInput;
+        let input = SplitInput::capture(world, split_id);
+        world.profile.solver_setup = get_milliseconds_and_reset(&mut setup_ticks);
+        world.task_count += 1;
+        let (components, elapsed) = crate::tasks::join(
+            world.worker_count as usize,
+            move || {
+                let start = get_ticks();
+                (input.compute(), get_milliseconds(start))
             },
+            || solve_constraints(world, context),
         );
+        let start = get_ticks();
+        SplitInput::finish(world, split_id, components);
+        world.profile.split_islands += elapsed + get_milliseconds(start);
     }
-
-    // Single-threaded overflow work. These constraints don't fit in the graph
-    // coloring. (b2PrepareJoints_Overflow / b2PrepareContacts_Overflow)
-    prepare_color_joints(world, OVERFLOW_INDEX, context);
-    {
-        let contacts = &world.constraint_graph.colors[OVERFLOW_INDEX as usize].contact_sims;
-        let states = &world.solver_sets[AWAKE_SET as usize].body_states;
-        prepare_contacts(&mut overflow_constraints, contacts, states, context);
-    }
-
-    world.profile.prepare_constraints += get_milliseconds_and_reset(&mut ticks);
-
-    let mut buffers: Vec<_> = (1..=world.worker_count)
-        .filter(|_| world.worker_count > 1)
-        .map(|_| Writes::default())
-        .collect();
-    // === Sub-step loop ===
-    let sub_step_count = context.sub_step_count;
-    for _sub_step_index in 0..sub_step_count {
-        // Integrate velocities
-        integrate_velocities(world, context);
-        world.profile.integrate_velocities += get_milliseconds_and_reset(&mut ticks);
-
-        // Warm start constraints: overflow joints, overflow contacts, then
-        // each color (joints before contacts, matching the graph block
-        // layout).
-        {
-            let world_parts = &mut *world;
-            let graph = &mut world_parts.constraint_graph;
-            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
-
-            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
-                warm_start_joint(joint, states);
-            }
-            warm_start_contacts(&mut overflow_constraints, states);
-
-            for color_index in 0..OVERFLOW_INDEX as usize {
-                world_parts.task_count += joints(
-                    &mut graph.colors[color_index].joint_sims,
-                    states,
-                    &mut buffers,
-                    warm_start_joint,
-                );
-                world_parts.task_count += Pass::Warm.execute(
-                    &mut wide_constraints[color_index],
-                    states,
-                    context,
-                    &mut buffers,
-                );
-            }
-        }
-        world.profile.warm_start += get_milliseconds_and_reset(&mut ticks);
-
-        // Solve constraints
-        for _ in 0..ITERATIONS {
-            let use_bias = true;
-            let world_parts = &mut *world;
-            let graph = &mut world_parts.constraint_graph;
-            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
-            let joint_state_bit_set = &mut world_parts.task_contexts[0].joint_state_bit_set;
-
-            // Overflow constraints have lower priority. Typically these are
-            // dynamic-vs-dynamic. (b2SolveJoints_Overflow does not report
-            // joint events; only the colored b2SolveJointsTask does.)
-            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
-                solve_joint(joint, context, states, use_bias);
-            }
-            solve_contacts(&mut overflow_constraints, states, context, use_bias);
-
-            for color_index in 0..OVERFLOW_INDEX as usize {
-                world_parts.task_count += joints(
-                    &mut graph.colors[color_index].joint_sims,
-                    states,
-                    &mut buffers,
-                    |j, s| solve_joint(j, context, s, use_bias),
-                );
-                for joint in &graph.colors[color_index].joint_sims {
-                    if (joint.force_threshold < f32::MAX || joint.torque_threshold < f32::MAX)
-                        && !joint_state_bit_set.get_bit(joint.joint_id as u32)
-                    {
-                        let (force, torque) = get_joint_reaction(joint, context.inv_h);
-
-                        // Check thresholds. A zero threshold means all awake
-                        // joints get reported.
-                        if force >= joint.force_threshold || torque >= joint.torque_threshold {
-                            // Flag this joint for processing.
-                            joint_state_bit_set.set_bit(joint.joint_id as u32);
-                        }
-                    }
-                }
-                world_parts.task_count += Pass::Solve(use_bias).execute(
-                    &mut wide_constraints[color_index],
-                    states,
-                    context,
-                    &mut buffers,
-                );
-            }
-        }
-        world.profile.solve_impulses += get_milliseconds_and_reset(&mut ticks);
-
-        // Integrate positions
-        integrate_positions(world, context);
-        world.profile.integrate_positions += get_milliseconds_and_reset(&mut ticks);
-
-        // Relax constraints
-        for _ in 0..RELAX_ITERATIONS {
-            let use_bias = false;
-            let world_parts = &mut *world;
-            let graph = &mut world_parts.constraint_graph;
-            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
-
-            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
-                solve_joint(joint, context, states, use_bias);
-            }
-            solve_contacts(&mut overflow_constraints, states, context, use_bias);
-
-            for color_index in 0..OVERFLOW_INDEX as usize {
-                world_parts.task_count += joints(
-                    &mut graph.colors[color_index].joint_sims,
-                    states,
-                    &mut buffers,
-                    |j, s| solve_joint(j, context, s, use_bias),
-                );
-                world_parts.task_count += Pass::Solve(use_bias).execute(
-                    &mut wide_constraints[color_index],
-                    states,
-                    context,
-                    &mut buffers,
-                );
-            }
-        }
-        world.profile.relax_impulses += get_milliseconds_and_reset(&mut ticks);
-    }
-
-    // Restitution: overflow first, then each color (contacts only)
-    {
-        let world_parts = &mut *world;
-        let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
-
-        if world_parts.restitution_iterations > 0
-            && (overflow_constraints.iter().any(|c| c.restitution > 0.)
-                || wide_constraints
-                    .iter()
-                    .flatten()
-                    .any(|c| !c.restitution.all_zero()))
-        {
-            for _ in 0..world_parts.restitution_iterations {
-                apply_restitution(&mut overflow_constraints, states, context);
-                for color in &mut wide_constraints {
-                    world_parts.task_count +=
-                        Pass::Restitution.execute(color, states, context, &mut buffers);
-                }
-            }
-        }
-    }
-    world.profile.apply_restitution += get_milliseconds_and_reset(&mut ticks);
-
-    // Store impulses: overflow first (no hit-event flagging in the C overflow
-    // path), then the colored contacts with hit-event flagging
-    // (b2StoreImpulsesTask).
-    {
-        let world_parts = &mut *world;
-        let graph = &mut world_parts.constraint_graph;
-        let task_context = &mut world_parts.task_contexts[0];
-        let neg_hit_threshold = -world_parts.hit_event_threshold;
-
-        store_impulses(
-            &overflow_constraints,
-            &mut graph.colors[OVERFLOW_INDEX as usize].contact_sims,
-        );
-
-        for color_index in 0..OVERFLOW_INDEX as usize {
-            world_parts.task_count += for_chunks(
-                &mut graph.colors[color_index].contact_sims,
-                world_parts.worker_count,
-                1024,
-                LANES,
-                |offset, chunk| {
-                    store_impulses_wide(&wide_constraints[color_index][offset / LANES..], chunk);
-                },
-            );
-
-            // Check for hit events to speed up serial processing later in the
-            // step
-            for contact_sim in &graph.colors[color_index].contact_sims {
-                if contact_sim.sim_flags & contact_flags::SIM_ENABLE_HIT_EVENT != 0 {
-                    for k in 0..contact_sim.manifold.point_count as usize {
-                        let mp = &contact_sim.manifold.points[k];
-
-                        // Need to check total impulse because the point may be
-                        // speculative and not colliding
-                        if mp.normal_velocity < neg_hit_threshold && mp.total_normal_impulse > 0.0 {
-                            task_context
-                                .hit_event_bit_set
-                                .set_bit(contact_sim.contact_id as u32);
-                            task_context.has_hit_events = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    world.profile.store_impulses += get_milliseconds_and_reset(&mut ticks);
-
-    // Finish island split (already done inline above in the driver).
-    world.profile.constraints = get_milliseconds_and_reset(&mut constraint_ticks);
 
     // === Finalize bodies ===
     let transform_ticks = get_ticks();
@@ -722,4 +467,270 @@ pub fn solve(world: &mut World, context: &StepContext) {
         world.validate_solver_sets();
         world.profile.sleep_islands = get_milliseconds(sleep_ticks);
     }
+}
+
+#[inline(always)]
+fn solve_constraints(world: &mut World, context: &StepContext) {
+    // Constraint solve wall time (prepare → store impulses), matching C's
+    // profile.constraints around b2SolverTask.
+    let mut constraint_ticks = get_ticks();
+    let mut ticks = get_ticks();
+
+    // === Prepare constraints ===
+    // (stage b2_stagePrepareJoints: colored joints in ascending color order)
+    for color_index in 0..OVERFLOW_INDEX {
+        prepare_color_joints(world, color_index, context);
+    }
+
+    // (stage b2_stagePrepareContacts: colored contacts run the wide kernels;
+    // the overflow color runs the scalar kernels below)
+    let mut wide_constraints: Vec<Vec<ContactConstraintWide>> =
+        (0..OVERFLOW_INDEX).map(|_| Vec::new()).collect();
+    for color_index in 0..OVERFLOW_INDEX as usize {
+        let count = world.constraint_graph.colors[color_index]
+            .contact_sims
+            .len();
+        wide_constraints[color_index]
+            .resize(wide_block_count(count), ContactConstraintWide::default());
+    }
+    let mut overflow_constraints: Vec<ContactConstraint> = Vec::new();
+    overflow_constraints.resize(
+        world.constraint_graph.colors[OVERFLOW_INDEX as usize]
+            .contact_sims
+            .len(),
+        ContactConstraint::default(),
+    );
+
+    let enable_softening = world.enable_contact_softening;
+    let contact_hertz = world.contact_hertz;
+    let contact_damping_ratio = world.contact_damping_ratio;
+    for color_index in 0..OVERFLOW_INDEX as usize {
+        let contacts = &world.constraint_graph.colors[color_index].contact_sims;
+        let states = &world.solver_sets[AWAKE_SET as usize].body_states;
+        world.task_count += for_chunks(
+            &mut wide_constraints[color_index],
+            world.worker_count,
+            1024 / LANES,
+            1,
+            |offset, chunk| {
+                let start = offset * LANES;
+                let end = (start + chunk.len() * LANES).min(contacts.len());
+                prepare_contacts_wide(
+                    chunk,
+                    &contacts[start..end],
+                    states,
+                    context,
+                    enable_softening,
+                    contact_hertz,
+                    contact_damping_ratio,
+                );
+            },
+        );
+    }
+
+    // Single-threaded overflow work. These constraints don't fit in the graph
+    // coloring. (b2PrepareJoints_Overflow / b2PrepareContacts_Overflow)
+    prepare_color_joints(world, OVERFLOW_INDEX, context);
+    {
+        let contacts = &world.constraint_graph.colors[OVERFLOW_INDEX as usize].contact_sims;
+        let states = &world.solver_sets[AWAKE_SET as usize].body_states;
+        prepare_contacts(&mut overflow_constraints, contacts, states, context);
+    }
+
+    world.profile.prepare_constraints += get_milliseconds_and_reset(&mut ticks);
+
+    let mut buffers: Vec<_> = (1..=world.worker_count)
+        .filter(|_| world.worker_count > 1)
+        .map(|_| Writes::default())
+        .collect();
+    // === Sub-step loop ===
+    let sub_step_count = context.sub_step_count;
+    for _sub_step_index in 0..sub_step_count {
+        // Integrate velocities
+        integrate_velocities(world, context);
+        world.profile.integrate_velocities += get_milliseconds_and_reset(&mut ticks);
+
+        // Warm start constraints: overflow joints, overflow contacts, then
+        // each color (joints before contacts, matching the graph block
+        // layout).
+        {
+            let world_parts = &mut *world;
+            let graph = &mut world_parts.constraint_graph;
+            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
+
+            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
+                warm_start_joint(joint, states);
+            }
+            warm_start_contacts(&mut overflow_constraints, states);
+
+            for color_index in 0..OVERFLOW_INDEX as usize {
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    warm_start_joint,
+                );
+                world_parts.task_count += Pass::Warm.execute(
+                    &mut wide_constraints[color_index],
+                    states,
+                    context,
+                    &mut buffers,
+                );
+            }
+        }
+        world.profile.warm_start += get_milliseconds_and_reset(&mut ticks);
+
+        // Solve constraints
+        for _ in 0..ITERATIONS {
+            let use_bias = true;
+            let world_parts = &mut *world;
+            let graph = &mut world_parts.constraint_graph;
+            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
+            let joint_state_bit_set = &mut world_parts.task_contexts[0].joint_state_bit_set;
+
+            // Overflow constraints have lower priority. Typically these are
+            // dynamic-vs-dynamic. (b2SolveJoints_Overflow does not report
+            // joint events; only the colored b2SolveJointsTask does.)
+            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
+                solve_joint(joint, context, states, use_bias);
+            }
+            solve_contacts(&mut overflow_constraints, states, context, use_bias);
+
+            for color_index in 0..OVERFLOW_INDEX as usize {
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    |j, s| solve_joint(j, context, s, use_bias),
+                );
+                for joint in &graph.colors[color_index].joint_sims {
+                    if (joint.force_threshold < f32::MAX || joint.torque_threshold < f32::MAX)
+                        && !joint_state_bit_set.get_bit(joint.joint_id as u32)
+                    {
+                        let (force, torque) = get_joint_reaction(joint, context.inv_h);
+
+                        // Check thresholds. A zero threshold means all awake
+                        // joints get reported.
+                        if force >= joint.force_threshold || torque >= joint.torque_threshold {
+                            // Flag this joint for processing.
+                            joint_state_bit_set.set_bit(joint.joint_id as u32);
+                        }
+                    }
+                }
+                world_parts.task_count += Pass::Solve(use_bias).execute(
+                    &mut wide_constraints[color_index],
+                    states,
+                    context,
+                    &mut buffers,
+                );
+            }
+        }
+        world.profile.solve_impulses += get_milliseconds_and_reset(&mut ticks);
+
+        // Integrate positions
+        integrate_positions(world, context);
+        world.profile.integrate_positions += get_milliseconds_and_reset(&mut ticks);
+
+        // Relax constraints
+        for _ in 0..RELAX_ITERATIONS {
+            let use_bias = false;
+            let world_parts = &mut *world;
+            let graph = &mut world_parts.constraint_graph;
+            let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
+
+            for joint in graph.colors[OVERFLOW_INDEX as usize].joint_sims.iter_mut() {
+                solve_joint(joint, context, states, use_bias);
+            }
+            solve_contacts(&mut overflow_constraints, states, context, use_bias);
+
+            for color_index in 0..OVERFLOW_INDEX as usize {
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    |j, s| solve_joint(j, context, s, use_bias),
+                );
+                world_parts.task_count += Pass::Solve(use_bias).execute(
+                    &mut wide_constraints[color_index],
+                    states,
+                    context,
+                    &mut buffers,
+                );
+            }
+        }
+        world.profile.relax_impulses += get_milliseconds_and_reset(&mut ticks);
+    }
+
+    // Restitution: overflow first, then each color (contacts only)
+    {
+        let world_parts = &mut *world;
+        let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
+
+        if world_parts.restitution_iterations > 0
+            && (overflow_constraints.iter().any(|c| c.restitution > 0.)
+                || wide_constraints
+                    .iter()
+                    .flatten()
+                    .any(|c| !c.restitution.all_zero()))
+        {
+            for _ in 0..world_parts.restitution_iterations {
+                apply_restitution(&mut overflow_constraints, states, context);
+                for color in &mut wide_constraints {
+                    world_parts.task_count +=
+                        Pass::Restitution.execute(color, states, context, &mut buffers);
+                }
+            }
+        }
+    }
+    world.profile.apply_restitution += get_milliseconds_and_reset(&mut ticks);
+
+    // Store impulses: overflow first (no hit-event flagging in the C overflow
+    // path), then the colored contacts with hit-event flagging
+    // (b2StoreImpulsesTask).
+    {
+        let world_parts = &mut *world;
+        let graph = &mut world_parts.constraint_graph;
+        let task_context = &mut world_parts.task_contexts[0];
+        let neg_hit_threshold = -world_parts.hit_event_threshold;
+
+        store_impulses(
+            &overflow_constraints,
+            &mut graph.colors[OVERFLOW_INDEX as usize].contact_sims,
+        );
+
+        for color_index in 0..OVERFLOW_INDEX as usize {
+            world_parts.task_count += for_chunks(
+                &mut graph.colors[color_index].contact_sims,
+                world_parts.worker_count,
+                1024,
+                LANES,
+                |offset, chunk| {
+                    store_impulses_wide(&wide_constraints[color_index][offset / LANES..], chunk);
+                },
+            );
+
+            // Check for hit events to speed up serial processing later in the
+            // step
+            for contact_sim in &graph.colors[color_index].contact_sims {
+                if contact_sim.sim_flags & contact_flags::SIM_ENABLE_HIT_EVENT != 0 {
+                    for k in 0..contact_sim.manifold.point_count as usize {
+                        let mp = &contact_sim.manifold.points[k];
+
+                        // Need to check total impulse because the point may be
+                        // speculative and not colliding
+                        if mp.normal_velocity < neg_hit_threshold && mp.total_normal_impulse > 0.0 {
+                            task_context
+                                .hit_event_bit_set
+                                .set_bit(contact_sim.contact_id as u32);
+                            task_context.has_hit_events = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    world.profile.store_impulses += get_milliseconds_and_reset(&mut ticks);
+
+    world.profile.constraints = get_milliseconds_and_reset(&mut constraint_ticks);
 }

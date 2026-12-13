@@ -442,18 +442,13 @@ pub fn body_set_mass_data(world: &mut World, body_id: BodyId, mass_data: MassDat
     };
 
     let body_sim = &mut world.solver_sets[set_index as usize].body_sims[local_index as usize];
-    body_sim.local_center = mass_data.center;
-
-    let center = transform_world_point(body_sim.transform, mass_data.center);
-    body_sim.center = center;
-    body_sim.center0 = center;
-
     body_sim.inv_mass = if mass_data.mass > 0.0 {
         1.0 / mass_data.mass
     } else {
         0.0
     };
     body_sim.inv_inertia = world.bodies[body_index as usize].inverse_inertia();
+    super::lifecycle::set_mass_center(world, body_index, mass_data.center);
 }
 
 /// (b2Body_GetMassData)

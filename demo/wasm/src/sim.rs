@@ -11,6 +11,7 @@ mod body_ops;
 mod determinism;
 mod event_attach;
 mod event_ops;
+mod gate;
 mod human;
 mod human_create;
 mod joint_ops;
@@ -714,5 +715,16 @@ impl SimWorld {
                 );
             }
         }
+    }
+}
+
+impl SimWorld {
+    /// Live engine counts include objects owned by helpers outside the picking list.
+    pub fn simulation_counts(&self) -> [i32; 3] {
+        [
+            self.world.body_id_pool.id_count(),
+            self.world.joint_id_pool.id_count(),
+            self.world.contact_id_pool.id_count(),
+        ]
     }
 }

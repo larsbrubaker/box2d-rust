@@ -145,7 +145,7 @@ pub fn compute_hull(points: &[Vec2]) -> Hull {
     let mut ps = [VEC2_ZERO; MAX_POLYGON_VERTICES];
     let mut n = 0;
     let slop = linear_slop();
-    let tol_sqr = 16.0 * slop * slop;
+    let tol_sqr = 0.25 * slop * slop;
     for i in 0..count as usize {
         aabb.lower_bound = min(aabb.lower_bound, points[i]);
         aabb.upper_bound = max(aabb.upper_bound, points[i]);

@@ -15,5 +15,5 @@
 ["add_weld_joint",0,4,9,10,0,0,0,0,true],
 ["add_body_ex",20,10,0,2,1,false],
 ["attach_box",5,1,1,0,0,0,1,0.6,0],
-["add_wheel_joint",0,5,19,10,0,1,true,-1,1,true,1,10,true,1,0.7,true]
+["add_wheel_joint",0,5,19,10,1,0,true,-1,1,true,1,10,true,1,0.7,true]
 ]

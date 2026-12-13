@@ -55,12 +55,7 @@ pub const JOINTS: &[Scene] = &[
         -10.0,
         include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Filter_Joint.json")),
     ),
-    (
-        "Gear Lift",
-        [0.0, 6.0, 7.0],
-        -10.0,
-        include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Gear_Lift.json")),
-    ),
+    ("Gear Lift", [0.0, 6.0, 7.0], -10.0, &[]),
     ("Motion Lock Joint", [0.0, 5.0, 12.5], -10.0, &[]),
     (
         "Locked Joints",

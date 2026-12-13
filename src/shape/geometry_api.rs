@@ -258,7 +258,9 @@ pub fn shape_apply_wind(
 
     let body_id = world.shapes[shape_index as usize].body_id;
 
-    if world.bodies[body_id as usize].type_ != BodyType::Dynamic {
+    if world.bodies[body_id as usize].type_ != BodyType::Dynamic
+        || world.bodies[body_id as usize].set_index == crate::solver_set::DISABLED_SET
+    {
         return;
     }
 
@@ -290,18 +292,19 @@ pub fn shape_apply_wind(
     // In 2D I'm assuming unit depth
     let air_density = 1.2250 / volume_units;
 
+    let centroid = shape.local_centroid;
+    let lever = rotate_vector(transform.q, sub(centroid, local_center));
+    let shape_velocity = add(linear_velocity, cross_sv(angular_velocity, lever));
+    let relative_velocity = mul_sub(wind, drag, shape_velocity);
+    let mut speed = 0.0;
+    let direction = get_length_and_normalize(&mut speed, relative_velocity);
+
     let mut force = VEC2_ZERO;
     let mut torque = 0.0f32;
 
     match &shape.geometry {
         ShapeGeometry::Circle(circle) => {
             let radius = circle.radius;
-            let centroid = shape.local_centroid;
-            let lever = rotate_vector(transform.q, sub(centroid, local_center));
-            let shape_velocity = add(linear_velocity, cross_sv(angular_velocity, lever));
-            let relative_velocity = mul_sub(wind, drag, shape_velocity);
-            let mut speed = 0.0;
-            let direction = get_length_and_normalize(&mut speed, relative_velocity);
             let projected_area = 2.0 * radius;
             force = mul_sv(
                 0.5 * air_density * projected_area * speed * speed,
@@ -311,13 +314,6 @@ pub fn shape_apply_wind(
         }
 
         ShapeGeometry::Capsule(capsule) => {
-            let centroid = shape.local_centroid;
-            let lever = rotate_vector(transform.q, sub(centroid, local_center));
-            let shape_velocity = add(linear_velocity, cross_sv(angular_velocity, lever));
-            let relative_velocity = mul_sub(wind, drag, shape_velocity);
-            let mut speed = 0.0;
-            let direction = get_length_and_normalize(&mut speed, relative_velocity);
-
             let mut d = sub(capsule.center2, capsule.center1);
             d = rotate_vector(transform.q, d);
 
@@ -341,13 +337,6 @@ pub fn shape_apply_wind(
         }
 
         ShapeGeometry::Polygon(polygon) => {
-            let centroid = shape.local_centroid;
-            let lever = rotate_vector(transform.q, sub(centroid, local_center));
-            let shape_velocity = add(linear_velocity, cross_sv(angular_velocity, lever));
-            let relative_velocity = mul_sub(wind, drag, shape_velocity);
-            let mut speed = 0.0;
-            let direction = get_length_and_normalize(&mut speed, relative_velocity);
-
             // polygon radius is ignored for simplicity
             let count = polygon.count as usize;
             let vertices = &polygon.vertices;
@@ -386,6 +375,18 @@ pub fn shape_apply_wind(
     }
 
     let sim = &mut world.solver_sets[AWAKE_SET as usize].body_sims[local_index as usize];
+    // Clamp the drag impulse so it cannot reverse the relative velocity
+    // at the centroid within a single time step.
+    if drag > 0. && speed > 0. {
+        let k = sim.inv_mass + sim.inv_inertia * dot(lever, lever);
+        let push = drag * k * dot(force, direction);
+        let limit = speed * world.inv_dt;
+        if push > limit {
+            let scale = limit / push;
+            force = mul_sv(scale, force);
+            torque *= scale;
+        }
+    }
     sim.force = add(sim.force, force);
     sim.torque += torque;
 }

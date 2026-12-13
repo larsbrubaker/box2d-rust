@@ -5,20 +5,22 @@ pub struct Geometric {
     pub follow: bool,
     pub grounded: bool,
     time: f32,
+    elevator: usize,
 }
 impl Geometric {
-    pub fn new() -> Self {
+    pub fn new(s: &mut SimWorld) -> Self {
         Self {
             tuning: [10., 0.1, 6., 3., 20., 8., 30., 0.2, 5., 0.8],
             push: true,
             follow: true,
             grounded: false,
             time: 0.,
+            elevator: s.geometric_course(),
         }
     }
     pub fn elevator(&mut self, s: &mut SimWorld) {
         s.set_target_transform(
-            54,
+            self.elevator,
             112.,
             4. * (self.time + std::f32::consts::PI).cos() + 10.,
             0.,

@@ -20,7 +20,5 @@
 ["add_body",4,17,0,0],
 ["attach_circle",6,0,0,1,0,0.6,1.5],
 ["add_body_ccd",1,15,0,2,1,true,false,true],
-["attach_circle",7,0,0,0.2,1,0.6,0],
-["revolute_set_motor_speed",0,-10],
-["revolute_set_motor_speed",1,10]
+["attach_circle",7,0,0,0.2,1,0.6,0]
 ]

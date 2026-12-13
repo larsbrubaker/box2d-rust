@@ -615,7 +615,7 @@ impl Studio {
             "Dynamic Mover" => "A / D    Move     Space    Jump     Shift / Ctrl    Speed",
             "Viewer" => ", / .    Step     Shift    ×5     Esc    Deselect",
             "Motion Lock Joint" | "Locked Joints" => "L    Push",
-            "Pinball" => "A / D    Flippers",
+            "Pinball" => "A    Flippers",
 
             "Geometric Mover" => "A / D    Move      Space    Jump",
             "Ghost Culling" => "Adjust speed and press Launch",

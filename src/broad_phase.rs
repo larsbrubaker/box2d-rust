@@ -475,18 +475,23 @@ pub fn update_broad_phase_pairs(world: &mut World) {
     } else {
         world.task_count += workers as i32;
         let shared = &*world;
-        std::thread::scope(|scope| {
-            let mut jobs = Vec::with_capacity(workers - 1);
-            for j in 1..workers {
-                let range = j * move_count / workers..(j + 1) * move_count / workers;
-                jobs.push(scope.spawn(move || find_pairs(shared, range)));
-            }
-            let mut keys = find_pairs(shared, 0..move_count / workers);
-            for job in jobs {
-                keys.extend(job.join().unwrap());
-            }
-            keys
-        })
+        let mut results = vec![Vec::new(); workers];
+        crate::tasks::for_jobs(
+            world.worker_count as usize,
+            results.iter_mut().enumerate(),
+            |(j, out)| {
+                *out = find_pairs(
+                    shared,
+                    j * move_count / workers..(j + 1) * move_count / workers,
+                );
+            },
+        );
+        let mut parts = results.into_iter();
+        let mut keys = parts.next().unwrap();
+        for part in parts {
+            keys.extend(part)
+        }
+        keys
     };
 
     // Rebuild the collision tree for dynamic and kinematic bodies to keep

@@ -353,13 +353,10 @@ pub(super) fn for_chunks<T: Send>(
     }
     let size = items.len().div_ceil(count).next_multiple_of(stride);
     let chunks = items.len().div_ceil(size);
-    let (first, rest) = items.split_at_mut(size);
-    std::thread::scope(|scope| {
-        let run = &run;
-        for (i, chunk) in rest.chunks_mut(size).enumerate() {
-            scope.spawn(move || run((i + 1) * size, chunk));
-        }
-        run(0, first);
-    });
+    crate::tasks::for_jobs(
+        workers as usize,
+        items.chunks_mut(size).enumerate(),
+        |(i, chunk)| run(i * size, chunk),
+    );
     chunks as i32
 }

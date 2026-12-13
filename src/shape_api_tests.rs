@@ -349,6 +349,12 @@ fn shape_accessors() {
     );
     assert!(ray.hit);
 
+    // Drag uses the inverse duration of the previous step. Until the first
+    // step there is no velocity budget to spend.
+    let wind = Vec2 { x: 50.0, y: 0.0 };
+    shape_apply_wind(&mut world, shape_id, wind, 1., 0., true);
+    world_step(&mut world, 1. / 60., 4);
+    assert_eq!(body_get_linear_velocity(&world, body_id).x, 0.);
     // Wind on a dynamic body adds force that integrates into velocity.
     shape_apply_wind(
         &mut world,
@@ -437,4 +443,31 @@ fn open_chain_ghosts_and_independent_segment_materials() {
     for edge in edges {
         assert_eq!(shape_get_friction(&world, edge), 0.75);
     }
+}
+
+#[test]
+fn mass_center_updates_velocity_and_extent() {
+    use crate::body::*;
+    let mut w = World::new(&default_world_def());
+    let mut def = default_body_def();
+    def.type_ = BodyType::Dynamic;
+    def.angular_velocity = 2.;
+    let b = create_body(&mut w, &def);
+    create_circle_shape(
+        &mut w,
+        b,
+        &default_shape_def(),
+        &Circle {
+            center: Vec2::default(),
+            radius: 1.,
+        },
+    );
+    let mut data = body_get_mass_data(&w, b);
+    data.center.y = -1.5;
+    body_set_mass_data(&mut w, b, data);
+    assert_eq!(body_get_linear_velocity(&w, b), Vec2 { x: 3., y: 0. });
+    assert_eq!(body_get_max_extent(&w, b), 2.5);
+    body_apply_mass_from_shapes(&mut w, b);
+    assert_eq!(body_get_linear_velocity(&w, b), Vec2::default());
+    assert_eq!(body_get_max_extent(&w, b), 1.);
 }

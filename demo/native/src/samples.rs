@@ -107,6 +107,13 @@ impl Default for Sample {
     }
 }
 impl Sample {
+    pub fn default_substeps(&self) -> i32 {
+        match self.name {
+            "Desk Lamp" | "Scissor Lift" => 8,
+            "Cart" => 12,
+            _ => 4,
+        }
+    }
     pub fn new(g: usize, i: usize) -> Self {
         let (name, home, gravity, data) = SCENES[g][i];
         let group = GROUPS[g];
@@ -119,6 +126,7 @@ impl Sample {
         };
         let s = &mut a.sim;
         recipe::apply(s, data);
+        crate::layouts::populate(s, group, name);
         if group == "Events" {
             a.controls = events::panel(name, s);
         }
@@ -146,7 +154,7 @@ impl Sample {
                 a.controls = benchmark::panel(name, s);
             }
             ("Character", "Geometric Mover") => {
-                a.geometric = Some(character::Geometric::new());
+                a.geometric = Some(character::Geometric::new(s));
                 a.mover = Some([0., 8.]);
             }
             ("Character", "Dynamic Mover") => {
@@ -218,8 +226,7 @@ impl Sample {
             ("Stacking", "Cliff") => a.controls = Some(Box::new(stacking::Cliff::new(s))),
             ("Joints", "Desk Lamp") => s.desk_lamp(),
             ("Joints", "Locked Joints") => {
-                let ground = s.add_body(0., 0., 0., 0);
-                s.body_set_name(ground, "lock ground");
+                s.body_set_name(1, "lock ground");
             }
             ("Joints", "Motion Lock Joint") => {
                 let ground = s.add_segment(-20., 0., 20., 0.);
@@ -326,10 +333,10 @@ impl Sample {
         while s.joint_count() > 6 {
             s.remove_last_joint();
         }
-        for b in 1..=6 {
+        for b in 2..=7 {
             s.set_motion_locks(b, false, false, rotation);
             if x || y {
-                s.add_motion_lock(7, b, x, y, false);
+                s.add_motion_lock(1, b, x, y, false);
             }
             s.set_awake(b, true);
         }
@@ -387,7 +394,7 @@ impl Sample {
 
         if keys[3] {
             match self.name {
-                "Locked Joints" => s.apply_linear_impulse_to_center(1, 100., 0., true),
+                "Locked Joints" => s.apply_linear_impulse_to_center(2, 100., 0., true),
                 "Motion Lock Joint" => {
                     for b in 1..=3 {
                         s.apply_linear_impulse_to_center(b, 5., 5., true);

@@ -28,7 +28,11 @@ pub(super) fn build(name: &str, s: &mut SimWorld) -> Option<Box<dyn Controls>> {
                 s.attach_box(b, 50., 1.2, 0., 0., 0., 1., 0.6, 0.);
             }
             for i in 0..26 {
-                for j in 0..if DEBUG { 5 } else { 130 } {
+                for j in 0..if cfg!(all(debug_assertions, target_env = "msvc")) {
+                    5
+                } else {
+                    130
+                } {
                     let b = s.add_body(i as f32 - 13., j as f32 + 2.5, 0., 2);
                     s.attach_box(b, 0.5, 0.5, 0., 0., 0., 1., 0.5, 0.);
                 }

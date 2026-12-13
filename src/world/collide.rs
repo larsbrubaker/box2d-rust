@@ -353,14 +353,11 @@ pub(super) fn collide(world: &mut World, _context: &StepContext) {
                 collide_contact(&phase, contact, task);
             }
         };
-        std::thread::scope(|scope| {
-            let mut work = jobs.into_iter().zip(tasks.iter_mut());
-            let (first, task) = work.next().unwrap();
-            for (ranges, task) in work {
-                scope.spawn(move || run(ranges, task));
-            }
-            run(first, task);
-        });
+        crate::tasks::for_jobs(
+            tasks.len(),
+            jobs.into_iter().zip(tasks.iter_mut()),
+            |(ranges, task)| run(ranges, task),
+        );
         world.task_count += n as i32;
         let (first, rest) = tasks[..n].split_first_mut().unwrap();
         for task in rest {

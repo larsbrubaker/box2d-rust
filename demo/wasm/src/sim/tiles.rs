@@ -126,39 +126,66 @@ impl SimWorld {
     }
 
     pub fn tile_car(&mut self, x: f32) -> (usize, [usize; 2]) {
-        let chassis = self.add_body(x, 50., 0., 2);
+        self.sample_car(x, 40., 10., 2., 2000.)
+    }
+    pub fn sample_car(
+        &mut self,
+        x: f32,
+        y: f32,
+        scale: f32,
+        hz: f32,
+        torque: f32,
+    ) -> (usize, [usize; 2]) {
+        let chassis = self.add_body(x, y + scale, 0., 2);
         let vertices = [
             -1.5, -0.5, 1.5, -0.5, 1.5, 0., 0., 0.9, -1.15, 0.9, -1.5, 0.2,
         ]
-        .map(|n| n * 8.5);
-        self.attach_polygon(chassis, &vertices, 1.5, 0.1, 0.2, 0.);
+        .map(|n| n * (0.85 * scale));
+        self.attach_polygon(chassis, &vertices, 0.15 * scale, 1. / scale, 0.2, 0.);
         let mut def = default_body_def();
         def.type_ = BodyType::Dynamic;
         def.allow_fast_rotation = true;
-        let pivots = [(x - 10., 43.5), (x + 10., 44.)];
+        let pivots = [(x - scale, y + 0.35 * scale), (x + scale, y + 0.4 * scale)];
         let wheels = pivots.map(|(x, y)| {
             def.position = to_pos(Vec2 { x, y });
             let b = create_body(&mut self.world, &def);
             let wheel = self.track_body(b);
-            self.attach_circle_mat(wheel, 0., 0., 4., 0.2, 1.5, 0., 0.1, 0.);
+            self.attach_circle_mat(wheel, 0., 0., 0.4 * scale, 2. / scale, 1.5, 0., 0.1, 0.);
             wheel
         });
         let joints = [0, 1].map(|i| {
             let (px, py) = pivots[i];
             self.add_wheel_joint(
-                chassis, wheels[i], px, py, 0., 1., true, -2.5, 2.5, true, 0., 2000., true, 2.,
-                0.7, false,
+                chassis,
+                wheels[i],
+                px,
+                py,
+                0.,
+                1.,
+                true,
+                -0.25 * scale,
+                0.25 * scale,
+                true,
+                0.,
+                torque,
+                true,
+                hz,
+                0.7,
+                false,
             )
         });
         (chassis, joints)
     }
     pub fn tile_donut(&mut self, x: f32) {
+        self.sample_donut(x, 12., 0.75);
+    }
+    pub fn sample_donut(&mut self, x: f32, y: f32, scale: f32) {
         let delta = std::f32::consts::TAU / 7.;
-        let h = 0.5 * std::f32::consts::TAU * 0.75 / 7.;
+        let h = 0.5 * std::f32::consts::TAU * scale / 7.;
         let mut angle = 0f32;
         let parts: [_; 7] = std::array::from_fn(|_| {
-            let id = self.add_body(x + 0.75 * angle.cos(), 12. + 0.75 * angle.sin(), angle, 2);
-            self.attach_capsule(id, 0., -h, 0., h, 0.1875, 1., 0.3, 0.);
+            let id = self.add_body(x + scale * angle.cos(), y + scale * angle.sin(), angle, 2);
+            self.attach_capsule(id, 0., -h, 0., h, 0.25 * scale, 1., 0.3, 0.);
             let part = (id, angle);
             angle += delta;
             part

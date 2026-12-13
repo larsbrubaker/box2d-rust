@@ -107,12 +107,7 @@ pub const SCENES: &[&[Scene]] = &[
     ],
     &[
         ("Dynamic Mover", [20.0, 9.0, 10.0], -10.0, &[]),
-        (
-            "Geometric Mover",
-            [20.0, 9.0, 10.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Character-Geometric_Mover.json")),
-        ),
+        ("Geometric Mover", [20.0, 9.0, 10.0], -10.0, &[]),
         ("Ghost Culling", [0.0, 1.5, 12.0], -10.0, &[]),
     ],
     &[
@@ -430,12 +425,7 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Shapes-Recreate_Static.json")),
         ),
-        (
-            "Rolling Resistance",
-            [5.0, 20.0, 27.5],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Shapes-Rolling_Resistance.json")),
-        ),
+        ("Rolling Resistance", [5.0, 20.0, 27.5], -10.0, &[]),
         (
             "Rounded",
             [2.0, 8.0, 13.750000000000002],
@@ -508,12 +498,7 @@ pub const SCENES: &[&[Scene]] = &[
         ("Vertical Stack", [-7.0, 9.0, 14.0], -10.0, &[]),
     ],
     &[
-        (
-            "Far Gate",
-            [1000000.0, 6.0, 7.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/World-Far_Gate.json")),
-        ),
+        ("Far Gate", [1000000.0, 6.0, 7.0], -10.0, &[]),
         (
             "Far Pyramid",
             [10000000.0, 12.0, 17.0],

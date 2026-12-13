@@ -197,10 +197,7 @@ pub fn create_body(world: &mut World, def: &crate::types::BodyDef) -> BodyId {
 /// its shapes. (b2UpdateBodyMassData)
 pub fn update_body_mass_data(world: &mut World, body_id: i32) {
     use crate::collision::MassData;
-    use crate::math_functions::{
-        add, cross_sv, dot, max_float, min_float, mul_add, mul_sv, sub, sub_pos,
-        transform_world_point, VEC2_ZERO,
-    };
+    use crate::math_functions::{dot, max_float, min_float, mul_add, mul_sv, sub, VEC2_ZERO};
     use crate::shape::{compute_shape_extent, compute_shape_mass};
 
     let (set_index, local_index, body_type, head_shape_id, shape_count) = {
@@ -306,9 +303,29 @@ pub fn update_body_mass_data(world: &mut World, body_id: i32) {
     world.solver_sets[set_index as usize].body_sims[local_index as usize].inv_inertia =
         world.bodies[body_id as usize].inverse_inertia();
 
+    set_mass_center(world, body_id, local_center);
+}
+
+/// Both mass paths change the lever arms used for velocity, CCD and cached contacts.
+pub(super) fn set_mass_center(
+    world: &mut World,
+    body_id: i32,
+    local_center: crate::math_functions::Vec2,
+) {
+    use crate::math_functions::{
+        add, cross_sv, max_float, min_float, sub_pos, transform_world_point,
+    };
+    use crate::shape::compute_shape_extent;
+    let body = &mut world.bodies[body_id as usize];
+    body.flags &= !body_flags::DIRTY_MASS;
+    let (set_index, local_index, head_shape_id) =
+        (body.set_index, body.local_index, body.head_shape_id);
+    let mut edge = body.head_contact_key;
     // Move center of mass.
     let old_center = {
         let sim = &mut world.solver_sets[set_index as usize].body_sims[local_index as usize];
+        sim.min_extent = huge();
+        sim.max_extent = 0.;
         let old = sim.center;
         sim.local_center = local_center;
         sim.center = transform_world_point(sim.transform, sim.local_center);
@@ -337,6 +354,12 @@ pub fn update_body_mass_data(world: &mut World, body_id: i32) {
         let sim = &mut world.solver_sets[set_index as usize].body_sims[local_index as usize];
         sim.min_extent = min_float(sim.min_extent, extent.min_extent);
         sim.max_extent = max_float(sim.max_extent, extent.max_extent);
+    }
+    while edge != NULL_INDEX {
+        let id = edge >> 1;
+        edge = world.contacts[id as usize].edges[(edge & 1) as usize].next_key;
+        crate::contact::get_contact_sim(world, id).sim_flags &=
+            !crate::contact::contact_flags::SIM_RELATIVE_TRANSFORM_VALID;
     }
 }
 
