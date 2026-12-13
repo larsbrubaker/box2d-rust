@@ -24,8 +24,8 @@ use crate::solver_set::{
     merge_solver_sets, wake_solver_set, AWAKE_SET, DISABLED_SET, FIRST_SLEEPING_SET, STATIC_SET,
 };
 use crate::types::{
-    BodyType, DistanceJointDef, FilterJointDef, JointDef, MotorJointDef, PrismaticJointDef,
-    RevoluteJointDef, WeldJointDef, WheelJointDef,
+    BodyType, DistanceJointDef, FilterJointDef, JointDef, MotionLockJointDef, MotorJointDef,
+    PrismaticJointDef, RevoluteJointDef, WeldJointDef, WheelJointDef,
 };
 use crate::world::World;
 
@@ -35,6 +35,9 @@ fn empty_payload(joint_type: JointType) -> JointPayload {
     match joint_type {
         JointType::Distance => JointPayload::Distance(DistanceJoint::default()),
         JointType::Filter => JointPayload::Filter,
+        JointType::Pogo => JointPayload::Pogo(super::PogoJoint::default()),
+        JointType::Mover => JointPayload::Mover(super::MoverJoint::default()),
+        JointType::MotionLock => JointPayload::MotionLock(super::MotionLockJoint::default()),
         JointType::Motor => JointPayload::Motor(MotorJoint::default()),
         JointType::Prismatic => JointPayload::Prismatic(PrismaticJoint::default()),
         JointType::Revolute => JointPayload::Revolute(RevoluteJoint::default()),
@@ -399,6 +402,71 @@ pub fn create_filter_joint(world: &mut World, def: &FilterJointDef) -> JointId {
     id
 }
 
+pub fn create_mover_joint(world: &mut World, def: &crate::types::MoverJointDef) -> JointId {
+    debug_assert_eq!(def.internal_value, crate::core::SECRET_COOKIE);
+    let index = create_joint(world, &def.base, JointType::Mover);
+    let j = get_joint_sim(world, index).mover_mut();
+    j.linear_velocity = def.linear_velocity;
+    j.max_velocity_force = def.max_velocity_force;
+    let id = make_joint_id(world, index);
+    use crate::recording::*;
+    record_op(world, |rec, _| {
+        write_create_joint(
+            rec,
+            OP_CREATE_MOVER_JOINT,
+            |buf| rec_w_moverjointdef(buf, def),
+            id,
+        )
+    });
+    id
+}
+pub fn create_pogo_joint(world: &mut World, def: &crate::types::PogoJointDef) -> JointId {
+    debug_assert_eq!(def.internal_value, crate::core::SECRET_COOKIE);
+    let index = create_joint(world, &def.base, JointType::Pogo);
+    let j = get_joint_sim(world, index).pogo_mut();
+    j.normal = def.normal;
+    j.rest_length = def.rest_length;
+    j.hertz = def.hertz;
+    j.damping_ratio = def.damping_ratio;
+    j.max_tension_force = def.max_tension_force;
+    j.max_compression_force = def.max_compression_force;
+    j.impulse = def.impulse;
+    j.velocity = def.velocity;
+    let id = make_joint_id(world, index);
+    use crate::recording::*;
+    record_op(world, |rec, _| {
+        write_create_joint(
+            rec,
+            OP_CREATE_POGO_JOINT,
+            |buf| rec_w_pogojointdef(buf, def),
+            id,
+        )
+    });
+    id
+}
+/// (b2CreateMotionLockJoint)
+pub fn create_motion_lock_joint(world: &mut World, def: &MotionLockJointDef) -> JointId {
+    debug_assert!(def.internal_value == crate::core::SECRET_COOKIE);
+
+    let joint_id = create_joint(world, &def.base, JointType::MotionLock);
+
+    get_joint_sim(world, joint_id).motion_lock_mut().lock_linear =
+        [def.lock_linear_x, def.lock_linear_y];
+    let id = make_joint_id(world, joint_id);
+
+    // (B2_REC_CREATE)
+    crate::recording::record_op(world, |rec, _| {
+        crate::recording::write_create_joint(
+            rec,
+            crate::recording::OP_CREATE_MOTION_LOCK_JOINT,
+            |buf| crate::recording::rec_w_motionlockjointdef(buf, def),
+            id,
+        )
+    });
+
+    id
+}
+
 /// (b2CreatePrismaticJoint)
 pub fn create_prismatic_joint(world: &mut World, def: &PrismaticJointDef) -> JointId {
     debug_assert!(def.internal_value == crate::core::SECRET_COOKIE);
@@ -453,6 +521,7 @@ pub fn create_revolute_joint(world: &mut World, def: &RevoluteJointDef) -> Joint
     joint.lower_angle = def.lower_angle;
     joint.upper_angle = def.upper_angle;
     joint.max_motor_torque = def.max_motor_torque;
+    joint.max_spring_torque = max_float(0., def.max_spring_torque);
     joint.motor_speed = def.motor_speed;
     joint.enable_spring = def.enable_spring;
     joint.enable_limit = def.enable_limit;

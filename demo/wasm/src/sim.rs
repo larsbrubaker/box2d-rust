@@ -14,6 +14,7 @@ mod human;
 mod human_create;
 mod joint_ops;
 mod joints;
+mod mechanisms;
 mod mover;
 mod query_ops;
 mod shape_mutate;
@@ -420,7 +421,7 @@ impl SimWorld {
     }
 
     pub fn joint_count(&self) -> usize {
-        self.joints.len()
+        self.world.joint_id_pool.id_count() as usize
     }
 
     /// Interleaved world anchors [ax, ay, bx, by] for every joint, in
@@ -428,6 +429,9 @@ impl SimWorld {
     pub fn joint_anchors(&self) -> Vec<f32> {
         let mut out = Vec::with_capacity(4 * self.joints.len());
         for &joint_id in &self.joints {
+            if !box2d_rust::joint::joint_is_valid(&self.world, joint_id) {
+                continue;
+            }
             let body_a = joint_get_body_a(&self.world, joint_id);
             let body_b = joint_get_body_b(&self.world, joint_id);
             let index_a = get_body_full_id(&self.world, body_a);
@@ -640,6 +644,7 @@ impl SimWorld {
             .chunks_exact(2)
             .map(|p| m::Vec2 { x: p[0], y: p[1] })
             .collect();
+        chain_def.split_ghost_vertices();
         box2d_rust::shape::create_chain(&mut self.world, body_id, &chain_def);
 
         self.bodies.push(get_body_full_id(&self.world, body_id));

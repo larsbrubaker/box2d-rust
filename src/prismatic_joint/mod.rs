@@ -436,3 +436,10 @@ pub fn draw_prismatic_joint(
     draw.draw_point(frame_a.p, 5.0, HexColor::GRAY);
     draw.draw_point(frame_b.p, 5.0, HexColor::BLUE);
 }
+
+// Keep the previous public spellings available to existing callers.
+pub use prismatic_joint_get_motor_force as prismatic_joint_get_current_motor_force;
+pub use prismatic_joint_get_motor_speed as prismatic_joint_get_target_motor_speed;
+pub use prismatic_joint_get_speed as prismatic_joint_get_current_speed;
+pub use prismatic_joint_get_translation as prismatic_joint_get_current_translation;
+pub use prismatic_joint_set_motor_speed as prismatic_joint_set_target_motor_speed;

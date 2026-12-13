@@ -1,8 +1,13 @@
 mod catalog;
+mod collision;
+mod joint_controls;
+mod playback;
 mod recipe;
+mod restitution;
 mod samples;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod view;
 use agg_gui::{
     draw_ctx::DrawCtx,
@@ -45,6 +50,22 @@ enum Action {
     Spawn,
     Chain,
     Water(usize),
+    Lock(usize),
+    Experiment(restitution::Setting),
+    Mover(usize),
+    WorldQuery(usize),
+    Query(usize),
+    Tree(usize),
+    Joint(joint_controls::Field),
+    Record,
+    Loop,
+    Seek(i32),
+    Inspect([i32; 4]),
+    Outline(isize),
+    Policy(bool),
+    Export,
+    #[cfg(not(target_arch = "wasm32"))]
+    Workers,
     Substeps,
     Gravity,
     Checkpoint,
@@ -69,6 +90,15 @@ struct Studio {
     pan: bool,
     sample: samples::Sample,
     paused: bool,
+    recording: bool,
+    looping: bool,
+    scrubbing: bool,
+    tree_drag: Option<usize>,
+    joint_drag: Option<(joint_controls::Field, f64)>,
+    policy_drag: Option<(bool, f64)>,
+    tuning: Option<(usize, f64)>,
+    adjust: Option<(restitution::Setting, f64)>,
+    outline: usize,
     grid: bool,
     contacts: bool,
     speed: usize,
@@ -78,7 +108,7 @@ struct Studio {
     time: f32,
     steps: u64,
     fps: f32,
-    keys: [bool; 3],
+    keys: [bool; 4],
     checkpoint: Option<(Vec<u8>, u64)>,
 }
 impl Studio {
@@ -112,11 +142,22 @@ impl Studio {
         SCENES[self.group][self.scene].0
     }
     fn load(&mut self, g: usize, i: usize) {
+        self.recording = false;
+        self.scrubbing = false;
+        self.outline = 0;
+        self.adjust = None;
+        self.tuning = None;
+        self.tree_drag = None;
+        self.joint_drag = None;
+        self.sample.replay = None;
         self.group = g;
         self.scene = i;
         self.scroll = i.saturating_sub(self.rows() / 2);
         self.browse = false;
         self.sample = samples::Sample::new(g, i);
+        if self.name() == "Desk Lamp" {
+            self.substeps = 8;
+        }
         self.home = self.sample.home;
         self.camera = self.home;
         self.steps = 0;
@@ -124,7 +165,7 @@ impl Studio {
         self.last = None;
         self.pan = false;
         self.gravity = true;
-        self.keys = [false; 3];
+        self.keys = [false; 4];
         self.checkpoint = None;
     }
     fn viewport(&self) -> Rect {
@@ -165,7 +206,33 @@ impl Studio {
     }
     fn advance(&mut self) {
         self.sample.advance(self.keys, self.steps, self.substeps);
-        self.steps += 1;
+        if self.name() == "Driving" {
+            self.camera[0] = self.sample.sim.body_world_point(27, 0., 0.)[0] as f64;
+        }
+        if self.sample.dynamic.as_ref().is_some_and(|m| m.follow) {
+            self.camera[0] = self.sample.sim.body_world_center(1)[0] as f64;
+        }
+        if let Some(player) = &mut self.sample.replay {
+            self.steps = player.frame() as u64;
+            if player.is_at_end() {
+                if self.looping {
+                    player.restart();
+                    self.steps = 0;
+                } else {
+                    self.paused = true;
+                }
+            }
+        } else {
+            self.steps += 1;
+        }
+    }
+    fn step_duration(&self) -> f32 {
+        self.sample
+            .replay
+            .as_ref()
+            .map(|p| p.metadata().time_step)
+            .filter(|v| v.is_finite() && *v >= 0.0001)
+            .unwrap_or(DT)
     }
     fn tick(&mut self) {
         let now = Instant::now();
@@ -178,9 +245,35 @@ impl Studio {
         }
         if !self.paused {
             self.time += dt.min(0.067) * SPEED[self.speed];
-            while self.time >= DT {
+            let step = self.step_duration();
+            if self.sample.tree.is_some() {
+                self.time = self.time.min(step * SPEED[self.speed].max(1.));
+            }
+            while self.time >= step && !self.paused {
                 self.advance();
-                self.time -= DT;
+                self.time -= step;
+            }
+        }
+    }
+    fn adjust_experiment(&mut self, key: restitution::Setting, x: f64) {
+        if self.recording {
+            return;
+        }
+        let name = self.name();
+        if let Some(e) = &mut self.sample.experiment {
+            e.adjust(key, ((self.mouse.x - x) / 122.).clamp(0., 1.) as f32);
+            if matches!(
+                key,
+                restitution::Setting::Iterations | restitution::Setting::Propagation
+            ) {
+                self.sample
+                    .sim
+                    .restitution_settings(e.iterations, e.propagate);
+            } else {
+                e.build(name, &mut self.sample.sim, &mut self.sample.lines);
+                self.steps = 0;
+                self.gravity = true;
+                self.time = 0.;
             }
         }
     }
@@ -206,10 +299,112 @@ impl Studio {
                     .saturating_add_signed(n)
                     .min(self.count().saturating_sub(self.rows()))
             }
-            Action::Play => self.paused = !self.paused,
+            Action::WorldQuery(i) => {
+                if let Some(q) = &mut self.sample.world_query {
+                    q.act(
+                        &mut self.sample.sim,
+                        i,
+                        ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32,
+                    );
+                }
+            }
+            Action::Query(i) => {
+                if let Some(q) = &mut self.sample.query {
+                    q.adjust(i, ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32);
+                }
+            }
+            Action::Tree(i) => {
+                self.tree_drag = Some(i);
+                if let Some(t) = &mut self.sample.tree {
+                    t.tune(i, ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32);
+                }
+            }
+            Action::Joint(key) => {
+                if let Some(panel) = &mut self.sample.joint_panel {
+                    let x = self.bounds.width - 202.;
+                    if panel.change(
+                        &mut self.sample.sim,
+                        key,
+                        ((self.mouse.x - x) / 182.) as f32,
+                    ) {
+                        self.joint_drag = Some((key, x));
+                    }
+                    self.checkpoint = None;
+                }
+            }
+            Action::Mover(i) => {
+                if let Some((r, _)) = self.buttons.iter().find(|(r, _)| r.contains(self.mouse)) {
+                    let x = r.x;
+                    if let Some(m) = &mut self.sample.dynamic {
+                        m.tune(&mut self.sample.sim, i, ((self.mouse.x - x) / 148.) as f32);
+                    }
+                    if i < 10 {
+                        self.tuning = Some((i, x));
+                    }
+                }
+            }
+            Action::Experiment(k) => {
+                if let Some((r, _)) = self.buttons.iter().find(|(r, _)| r.contains(self.mouse)) {
+                    let x = r.x;
+                    self.adjust_experiment(k, x);
+                    if !matches!(
+                        k,
+                        restitution::Setting::Gravity
+                            | restitution::Setting::Shape
+                            | restitution::Setting::Propagation
+                    ) {
+                        self.adjust = Some((k, x));
+                    }
+                }
+            }
+            Action::Record => self.toggle_recording(),
+            Action::Policy(budget) => {
+                let x = if budget { 786. } else { 681. };
+                self.policy_drag = Some((budget, x));
+                self.adjust_policy(budget, x, self.mouse.x);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::Workers => {
+                if let Some(p) = &mut self.sample.replay {
+                    let f = ((self.mouse.x - 249.) / 116.).clamp(0., 1.);
+                    p.set_workers((32. * f).round() as i32);
+                }
+            }
+            Action::Export => {
+                if let Some(r) = &self.sample.replay {
+                    self.sample.info =
+                        playback::save(r.recording_bytes()).unwrap_or_else(|| "Save failed".into());
+                }
+            }
+            Action::Loop => self.looping = !self.looping,
+            Action::Seek(target) => self.seek(target),
+            Action::Outline(d) => self.outline = self.outline.saturating_add_signed(d),
+            Action::Inspect([kind, b, s, q]) => {
+                if let Some(r) = &mut self.sample.replay {
+                    r.set_selection(kind, b, s, q);
+                }
+            }
+            Action::Play => {
+                if self.paused && self.sample.replay.as_ref().is_some_and(|r| r.is_at_end()) {
+                    self.seek(0);
+                }
+                self.paused = !self.paused;
+            }
             Action::Step => {
                 self.paused = true;
                 self.advance();
+            }
+            Action::Reset if self.sample.replay.is_some() => self.seek(0),
+            Action::Reset if self.sample.experiment.is_some() && !self.recording => {
+                let name = self.name();
+                self.sample.experiment.as_mut().unwrap().build(
+                    name,
+                    &mut self.sample.sim,
+                    &mut self.sample.lines,
+                );
+                self.steps = 0;
+                self.gravity = true;
+                self.time = 0.;
             }
             Action::Reset => self.load(self.group, self.scene),
             Action::Home => self.camera = self.home,
@@ -226,6 +421,7 @@ impl Studio {
                     f,
                 )
             }
+            Action::Lock(i) => self.sample.toggle_lock(i),
             Action::Water(i) => {
                 let v = &mut self.sample.water[i];
                 *v += 1.;
@@ -314,6 +510,20 @@ impl Widget for Studio {
     }
     fn on_event(&mut self, e: &Event) -> EventResult {
         match e {
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::FileDropped { paths, .. } if !self.recording => {
+                if let Some(path) = paths.first() {
+                    match std::fs::read(path) {
+                        Ok(bytes) => self.open_recording(&bytes, true),
+                        Err(_) => self.sample.info = "Cannot read file".into(),
+                    }
+                }
+            }
+            Event::FileDataDropped { files, .. } if !self.recording => {
+                if let Some(file) = files.first() {
+                    self.open_recording(&file.bytes, true);
+                }
+            }
             Event::MouseDown {
                 pos,
                 button,
@@ -324,19 +534,90 @@ impl Widget for Studio {
                     self.act(a);
                 } else if self.viewport().contains(*pos) {
                     let [x, y] = self.world(*pos).map(|v| v as f32);
-                    if modifiers.shift {
+                    if self.sample.replay.is_some() {
+                        if self.timeline().contains(*pos) {
+                            self.scrubbing = true;
+                            self.scrub(pos.x);
+                        } else if *button == MouseButton::Left {
+                            self.pan = self.sample.replay.as_mut().unwrap().pick_at(x, y)[0] == 0;
+                        } else {
+                            self.pan = true;
+                        }
+                    } else if let Some(q) = &mut self.sample.world_query {
+                        if *button == MouseButton::Left {
+                            q.down([x, y], modifiers.shift);
+                            q.update(&mut self.sample.sim, false);
+                        } else {
+                            self.pan = true;
+                        }
+                    } else if let Some(q) = &mut self.sample.query {
+                        if *button == MouseButton::Left {
+                            q.down([x, y], modifiers.shift, modifiers.ctrl);
+                        } else {
+                            self.pan = true;
+                        }
+                    } else if let Some(t) = &mut self.sample.tree {
+                        if *button == MouseButton::Left {
+                            t.drag = Some((modifiers.shift, [x, y], [x, y]));
+                            t.refresh();
+                        } else {
+                            self.pan = true;
+                        }
+                    } else if modifiers.shift {
                         self.sample
                             .sim
                             .explode(x, y, self.camera[2] as f32 * 0.35, 1., 10.);
                     } else {
-                        self.pan = GROUPS[self.group] == "Replay"
-                            || *button != MouseButton::Left
-                            || !self.sample.sim.mouse_down(x, y);
+                        self.pan =
+                            *button != MouseButton::Left || !self.sample.sim.mouse_down(x, y);
                     }
                 }
             }
             Event::MouseMove { pos } => {
-                if self.pan {
+                let end = self.world(*pos).map(|v| v as f32);
+                if let Some(q) = &mut self.sample.world_query {
+                    if q.sliding {
+                        q.act(
+                            &mut self.sample.sim,
+                            18,
+                            ((pos.x - self.bounds.width + 202.) / 182.) as f32,
+                        );
+                    } else if q.active() {
+                        q.motion(end);
+                        q.update(&mut self.sample.sim, false);
+                    }
+                }
+                if let Some(q) = &mut self.sample.query {
+                    if let Some(i) = q.slider {
+                        q.adjust(i, ((pos.x - self.bounds.width + 202.) / 182.) as f32);
+                    }
+                    q.motion(end);
+                }
+                if let Some(t) = &mut self.sample.tree {
+                    if let Some((_, _, point)) = &mut t.drag {
+                        *point = end;
+                        t.refresh();
+                    }
+                    if let Some(i) = self.tree_drag {
+                        t.tune(i, ((pos.x - self.bounds.width + 202.) / 182.) as f32);
+                    }
+                }
+                if let Some((key, x)) = self.joint_drag {
+                    if let Some(panel) = &mut self.sample.joint_panel {
+                        panel.change(&mut self.sample.sim, key, ((pos.x - x) / 182.) as f32);
+                    }
+                } else if let Some((budget, x)) = self.policy_drag {
+                    self.adjust_policy(budget, x, pos.x);
+                } else if let Some((i, x)) = self.tuning {
+                    if let Some(m) = &mut self.sample.dynamic {
+                        m.tune(&mut self.sample.sim, i, ((pos.x - x) / 148.) as f32);
+                    }
+                } else if let Some((key, x)) = self.adjust {
+                    self.mouse = *pos;
+                    self.adjust_experiment(key, x);
+                } else if self.scrubbing {
+                    self.scrub(pos.x);
+                } else if self.pan {
                     self.camera[0] -= (pos.x - self.mouse.x) / self.scale();
                     self.camera[1] -= (pos.y - self.mouse.y) / self.scale();
                 }
@@ -347,10 +628,26 @@ impl Widget for Studio {
                 }
             }
             Event::MouseUp { .. } | Event::FocusLost => {
+                if let Some(q) = &mut self.sample.query {
+                    q.up();
+                }
+                if let Some(q) = &mut self.sample.world_query {
+                    q.up();
+                }
+                self.adjust = None;
+                self.tuning = None;
+                self.policy_drag = None;
+                self.tree_drag = None;
+                self.joint_drag = None;
+                if let Some(t) = &mut self.sample.tree {
+                    t.drag = None;
+                    t.hits.clear();
+                }
+                self.scrubbing = false;
                 self.sample.sim.mouse_up();
                 self.pan = false;
                 if matches!(e, Event::FocusLost) {
-                    self.keys = [false; 3];
+                    self.keys = [false; 4];
                 }
             }
             Event::MouseWheel { pos, delta_y, .. } => {
@@ -361,22 +658,63 @@ impl Widget for Studio {
                 }
             }
             Event::KeyDown {
-                key: Key::Char(k), ..
+                key: Key::Escape, ..
+            } if self.sample.replay.is_some() => self.act(Action::Inspect([0, -1, -1, -1])),
+            Event::KeyDown {
+                key: Key::Char(ch @ (',' | '.' | '<' | '>')),
+                modifiers,
+            } if self.sample.replay.is_some() => {
+                let n = if modifiers.shift || matches!(*ch, '<' | '>') {
+                    5
+                } else {
+                    1
+                };
+                self.seek(self.steps as i32 + if matches!(*ch, ',' | '<') { -n } else { n });
+            }
+            Event::KeyDown {
+                key: Key::Char(k),
+                modifiers,
             }
             | Event::KeyUp {
-                key: Key::Char(k), ..
+                key: Key::Char(k),
+                modifiers,
             } => {
                 let down = matches!(e, Event::KeyDown { .. });
+                self.sample.speed_scale = if modifiers.ctrl {
+                    0.25
+                } else if modifiers.shift {
+                    1.5
+                } else {
+                    1.
+                };
                 match k.to_ascii_lowercase() {
+                    key @ ('a' | 'b' | 'g') if self.name() == "Convex Hull" => {
+                        if down {
+                            box2d_wasm::geometry_hull_key(key.to_ascii_uppercase() as u32);
+                            self.sample.show_hull(box2d_wasm::geometry_hull_step(false));
+                        }
+                    }
+                    key @ ('a' | 's' | 'd' | 'f') if self.name() == "Theo Jansen" => {
+                        if down {
+                            self.sample
+                                .joint_panel
+                                .as_mut()
+                                .unwrap()
+                                .walker_key(&mut self.sample.sim, key);
+                        }
+                    }
+                    ' ' if self.sample.dynamic.is_some() => self.keys[2] = down,
                     'a' => self.keys[0] = down,
                     'd' => self.keys[1] = down,
                     'w' => self.keys[2] = down,
+                    's' if self.name() == "Driving" => self.keys[3] = down,
+                    'l' if self.name() != "Driving" => self.keys[3] = down,
                     _ if !down => {}
                     ' ' => self.act(Action::Play),
                     '.' => self.act(Action::Step),
                     'r' => self.act(Action::Reset),
                     'f' => self.act(Action::Home),
-                    'g' => box2d_wasm::geometry_hull_key(71),
+
                     _ => return EventResult::Ignored,
                 }
             }

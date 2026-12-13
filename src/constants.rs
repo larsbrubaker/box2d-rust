@@ -88,3 +88,4 @@ pub fn contact_recycle_distance() -> f32 {
 pub fn max_aabb_margin() -> f32 {
     0.05 * get_length_units_per_meter()
 }
+pub const MAX_RESTITUTION_ITERATIONS: i32 = 63;

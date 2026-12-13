@@ -79,6 +79,7 @@ pub struct ContactUpdateContext {
     pub friction_callback: FrictionCallback,
     pub restitution_callback: RestitutionCallback,
     pub pre_solve_fcn: Option<PreSolveFcn>,
+    pub manifold_pre_solve_fcn: Option<crate::world::ManifoldPreSolveFcn>,
     pub pre_solve_context: u64,
     pub world_id: u16,
     pub enable_speculative: bool,
@@ -90,6 +91,7 @@ impl ContactUpdateContext {
             friction_callback: world.friction_callback.unwrap(),
             restitution_callback: world.restitution_callback.unwrap(),
             pre_solve_fcn: world.pre_solve_fcn,
+            manifold_pre_solve_fcn: world.manifold_pre_solve_fcn,
             pre_solve_context: world.pre_solve_context,
             world_id: world.world_id,
             enable_speculative: world.enable_speculative,
@@ -150,8 +152,8 @@ pub fn update_contact(
     );
 
     if shape_a.material.rolling_resistance > 0.0 || shape_b.material.rolling_resistance > 0.0 {
-        let radius_a = shape_a.radius();
-        let radius_b = shape_b.radius();
+        let radius_a = rolling_radius(shape_a);
+        let radius_b = rolling_radius(shape_b);
         let max_radius = max_float(radius_a, radius_b);
         contact_sim.rolling_resistance = max_float(
             shape_a.material.rolling_resistance,
@@ -166,11 +168,7 @@ pub fn update_contact(
     let mut point_count = contact_sim.manifold.point_count;
     let mut touching = point_count > 0;
 
-    if let (true, Some(pre_solve_fcn), true) = (
-        touching,
-        ctx.pre_solve_fcn,
-        (contact_sim.sim_flags & contact_flags::SIM_ENABLE_PRE_SOLVE_EVENTS) != 0,
-    ) {
+    if touching && contact_sim.sim_flags & contact_flags::SIM_ENABLE_PRE_SOLVE_EVENTS != 0 {
         let shape_id_a = ShapeId {
             index1: shape_a.id + 1,
             world0: ctx.world_id,
@@ -182,36 +180,51 @@ pub fn update_contact(
             generation: shape_b.generation,
         };
 
-        let manifold = &contact_sim.manifold;
-        let mut best_separation = manifold.points[0].separation;
-        let mut best_point = offset_pos(transform_a.p, manifold.points[0].anchor_a);
+        if let Some(edit) = ctx.manifold_pre_solve_fcn {
+            edit(
+                shape_id_a,
+                shape_id_b,
+                &mut contact_sim.manifold,
+                ctx.pre_solve_context,
+            );
+            point_count = contact_sim.manifold.point_count.clamp(0, point_count);
+            contact_sim.manifold.point_count = point_count;
+            touching = point_count > 0;
+        } else if let Some(pre_solve_fcn) = ctx.pre_solve_fcn {
+            let manifold = &contact_sim.manifold;
+            let mut best_separation = manifold.points[0].separation;
+            let mut best_point = offset_pos(transform_a.p, manifold.points[0].anchor_a);
 
-        // Get deepest point
-        for point in manifold
-            .points
-            .iter()
-            .take(manifold.point_count as usize)
-            .skip(1)
-        {
-            let separation = point.separation;
-            if separation < best_separation {
-                best_separation = separation;
-                best_point = offset_pos(transform_a.p, point.anchor_a);
+            // Get deepest point
+            for point in manifold
+                .points
+                .iter()
+                .take(manifold.point_count as usize)
+                .skip(1)
+            {
+                let separation = point.separation;
+                if separation < best_separation {
+                    best_separation = separation;
+                    best_point = offset_pos(transform_a.p, point.anchor_a);
+                }
+            }
+
+            // this call assumes thread safety
+            touching = pre_solve_fcn(
+                shape_id_a,
+                shape_id_b,
+                best_point,
+                manifold.normal,
+                ctx.pre_solve_context,
+            );
+            if !touching {
+                // disable contact
+                point_count = 0;
+                contact_sim.manifold.point_count = 0;
             }
         }
-
-        // this call assumes thread safety
-        touching = pre_solve_fcn(
-            shape_id_a,
-            shape_id_b,
-            best_point,
-            manifold.normal,
-            ctx.pre_solve_context,
-        );
         if !touching {
-            // disable contact
-            point_count = 0;
-            contact_sim.manifold.point_count = 0;
+            contact_sim.sim_flags &= !contact_flags::SIM_RELATIVE_TRANSFORM_VALID;
         }
     }
 
@@ -281,4 +294,15 @@ pub fn update_contact(
     }
 
     touching
+}
+
+fn rolling_radius(shape: &crate::shape::Shape) -> f32 {
+    use crate::math_functions::{dot, sub};
+    let crate::collision::ShapeGeometry::Polygon(p) = &shape.geometry else {
+        return shape.radius();
+    };
+    let inner = (0..p.count as usize)
+        .map(|i| dot(p.normals[i], sub(p.vertices[i], p.centroid)))
+        .fold(f32::MAX, f32::min);
+    p.radius + 0.25 * inner
 }

@@ -303,14 +303,8 @@ pub fn update_body_mass_data(world: &mut World, body_id: i32) {
 
     debug_assert!(world.bodies[body_id as usize].inertia >= 0.0);
 
-    let inertia = world.bodies[body_id as usize].inertia;
-    if inertia > 0.0 {
-        world.solver_sets[set_index as usize].body_sims[local_index as usize].inv_inertia =
-            1.0 / inertia;
-    } else {
-        world.bodies[body_id as usize].inertia = 0.0;
-        world.solver_sets[set_index as usize].body_sims[local_index as usize].inv_inertia = 0.0;
-    }
+    world.solver_sets[set_index as usize].body_sims[local_index as usize].inv_inertia =
+        world.bodies[body_id as usize].inverse_inertia();
 
     // Move center of mass.
     let old_center = {
@@ -418,7 +412,6 @@ pub fn destroy_body(world: &mut World, body_id: BodyId) {
         {
             let chain = &mut world.chain_shapes[chain_id as usize];
             chain.shape_indices = Vec::new();
-            chain.materials = Vec::new();
         }
 
         // Return chain to free list.

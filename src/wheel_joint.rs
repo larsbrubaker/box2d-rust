@@ -684,3 +684,8 @@ pub fn draw_wheel_joint(
     draw.draw_point(frame_a.p, 5.0, c1);
     draw.draw_point(frame_b.p, 5.0, c4);
 }
+
+// Keep the previous public spellings available to existing callers.
+pub use wheel_joint_get_motor_speed as wheel_joint_get_target_motor_speed;
+pub use wheel_joint_get_motor_torque as wheel_joint_get_current_motor_torque;
+pub use wheel_joint_set_motor_speed as wheel_joint_set_target_motor_speed;

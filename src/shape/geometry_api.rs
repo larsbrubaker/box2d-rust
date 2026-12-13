@@ -204,6 +204,7 @@ pub fn shape_set_chain_segment(world: &mut World, shape_id: ShapeId, chain_segme
     }
 
     let mut local = *chain_segment;
+    super::chain::fix_ghost_vertices(&mut local);
     local.chain_id = NULL_INDEX;
     set_geometry(world, shape_index, ShapeGeometry::ChainSegment(local));
 }

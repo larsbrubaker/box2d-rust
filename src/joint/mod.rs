@@ -20,6 +20,9 @@ pub enum JointType {
     Revolute,
     Weld,
     Wheel,
+    MotionLock,
+    Mover,
+    Pogo,
 }
 
 /// A joint edge connects bodies and joints together in a joint graph where
@@ -126,6 +129,33 @@ pub struct DistanceJoint {
     pub enable_motor: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionLockJoint {
+    pub lock_linear: [bool; 2],
+    pub linear_impulse: Vec2,
+    pub index_a: i32,
+    pub index_b: i32,
+    pub frame_a: Transform,
+    pub frame_b: Transform,
+    pub separation: Vec2,
+    pub diagonal: bool,
+}
+impl Default for MotionLockJoint {
+    fn default() -> Self {
+        Self {
+            lock_linear: [false; 2],
+            linear_impulse: VEC2_ZERO,
+            index_a: NULL_INDEX,
+            index_b: NULL_INDEX,
+            frame_a: TRANSFORM_IDENTITY,
+            frame_b: TRANSFORM_IDENTITY,
+            separation: VEC2_ZERO,
+            diagonal: false,
+        }
+    }
+}
+pub use crate::mover_joint::MoverJoint;
+pub use crate::pogo_joint::PogoJoint;
 /// (b2MotorJoint)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MotorJoint {
@@ -255,6 +285,7 @@ pub struct RevoluteJoint {
     pub damping_ratio: f32,
     pub target_angle: f32,
     pub max_motor_torque: f32,
+    pub max_spring_torque: f32,
     pub motor_speed: f32,
     pub lower_angle: f32,
     pub upper_angle: f32,
@@ -283,7 +314,8 @@ impl Default for RevoluteJoint {
             hertz: 0.0,
             damping_ratio: 0.0,
             target_angle: 0.0,
-            max_motor_torque: 0.0,
+            max_motor_torque: 0.,
+            max_spring_torque: f32::MAX,
             motor_speed: 0.0,
             lower_angle: 0.0,
             upper_angle: 0.0,
@@ -411,6 +443,9 @@ pub enum JointPayload {
     Distance(DistanceJoint),
     Filter,
     Motor(MotorJoint),
+    Mover(MoverJoint),
+    Pogo(PogoJoint),
+    MotionLock(MotionLockJoint),
     Prismatic(PrismaticJoint),
     Revolute(RevoluteJoint),
     Weld(WeldJoint),
@@ -423,6 +458,9 @@ impl JointPayload {
         match self {
             JointPayload::Distance(_) => JointType::Distance,
             JointPayload::Filter => JointType::Filter,
+            JointPayload::Mover(_) => JointType::Mover,
+            JointPayload::Pogo(_) => JointType::Pogo,
+            JointPayload::MotionLock(_) => JointType::MotionLock,
             JointPayload::Motor(_) => JointType::Motor,
             JointPayload::Prismatic(_) => JointType::Prismatic,
             JointPayload::Revolute(_) => JointType::Revolute,
@@ -493,6 +531,21 @@ impl JointSim {
         match &mut self.payload {
             JointPayload::Motor(joint) => joint,
             _ => unreachable!("joint payload is not a motor joint"),
+        }
+    }
+
+    /// (C: &base->motion_lockJoint)
+    pub fn motion_lock(&self) -> &MotionLockJoint {
+        match &self.payload {
+            JointPayload::MotionLock(joint) => joint,
+            _ => unreachable!("joint payload is not a motion_lock joint"),
+        }
+    }
+
+    pub fn motion_lock_mut(&mut self) -> &mut MotionLockJoint {
+        match &mut self.payload {
+            JointPayload::MotionLock(joint) => joint,
+            _ => unreachable!("joint payload is not a motion_lock joint"),
         }
     }
 

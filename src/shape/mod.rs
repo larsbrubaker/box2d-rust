@@ -98,15 +98,13 @@ impl Default for Shape {
 
 /// Internal chain shape. (b2ChainShape)
 ///
-/// The C `int* shapeIndices` / `b2SurfaceMaterial* materials` pointer+count
-/// pairs are owned Vecs.
+/// Segment shapes own their surface materials.
 #[derive(Debug, Clone, Default)]
 pub struct ChainShape {
     pub id: i32,
     pub body_id: i32,
     pub next_chain_id: i32,
     pub shape_indices: Vec<i32>,
-    pub materials: Vec<SurfaceMaterial>,
     pub generation: u16,
 }
 

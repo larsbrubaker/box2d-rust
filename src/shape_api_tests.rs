@@ -160,6 +160,7 @@ fn chain_create_and_destroy() {
         Vec2 { x: -5.0, y: 0.0 },
         Vec2 { x: -6.0, y: 0.0 },
     ];
+    chain_def.split_ghost_vertices();
     let chain_id = create_chain(&mut world, ground_id, &chain_def);
     assert!(chain_is_valid(&world, chain_id));
     assert_eq!(chain_get_segment_count(&world, chain_id), 1);
@@ -408,4 +409,32 @@ fn sensor_data_accessors() {
     assert_eq!(visitors.len(), 1);
     assert_eq!(visitors[0], visitor_shape);
     assert!(shape_is_valid(&world, visitors[0]));
+}
+
+#[test]
+fn open_chain_ghosts_and_independent_segment_materials() {
+    let mut world = World::new(&default_world_def());
+    let ground = create_body(&mut world, &default_body_def());
+    let mut def = default_chain_def();
+    let point = |x| Vec2 { x, y: 0. };
+    def.points = vec![point(1.), point(0.), point(-1.)];
+    let invalid = create_chain(&mut world, ground, &def);
+    assert!(!chain_is_valid(&world, invalid));
+    def.ghost1 = point(2.);
+    def.ghost2 = point(-2.);
+    let id = create_chain(&mut world, ground, &def);
+    let edges = chain_get_segments(&world, id, 4);
+    assert_eq!(edges.len(), 2);
+    assert_eq!(shape_get_chain_segment(&world, edges[0]).ghost1, def.ghost1);
+    assert_eq!(shape_get_chain_segment(&world, edges[1]).ghost2, def.ghost2);
+    let mut mat = default_surface_material();
+    mat.friction = 0.25;
+    chain_set_surface_material(&mut world, id, mat, 1);
+    assert_eq!(chain_get_surface_material(&world, id, 0).friction, 0.6);
+    assert_eq!(shape_get_friction(&world, edges[1]), 0.25);
+    mat.friction = 0.75;
+    chain_set_all_surface_materials(&mut world, id, mat);
+    for edge in edges {
+        assert_eq!(shape_get_friction(&world, edge), 0.75);
+    }
 }

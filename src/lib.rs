@@ -4,6 +4,8 @@
 //!
 //! Ported module by module from the pinned C reference in `box2d-cpp-reference/`.
 
+// The SIMD driver and kernels are instantiated twice with distinct lane constants.
+#![allow(clippy::duplicate_mod)]
 pub mod aabb;
 pub mod bitset;
 pub mod body;
@@ -28,8 +30,11 @@ pub mod island;
 pub mod joint;
 pub mod manifold;
 pub mod math_functions;
+pub mod motion_lock_joint;
 pub mod motor_joint;
 pub mod mover;
+pub mod mover_joint;
+pub mod pogo_joint;
 pub mod prismatic_joint;
 pub mod recording;
 pub mod revolute_joint;
@@ -94,3 +99,6 @@ pub use math_functions::{Aabb, CosSin, Mat22, Plane, Pos, Rot, Transform, Vec2, 
 
 /// Library version, kept in sync with Cargo.toml.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod restitution_tests;

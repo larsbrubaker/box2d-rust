@@ -60,9 +60,8 @@ pub struct Capacity {
 
 /// Counters that give details of the simulation size. (b2Counters)
 ///
-/// `byte_count`, `stack_used`, and `task_count` are always zero in this port:
-/// there is no global allocation tracker, no arena stack allocator, and no
-/// task system in the serial Rust implementation.
+/// `byte_count` and `stack_used` are zero without allocator tracking.
+/// `task_count` counts work chunks in parallel stages, including the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counters {
     pub byte_count: i64,
@@ -138,6 +137,10 @@ pub struct WorldDef {
     /// Restitution speed threshold, usually in m/s. Collisions above this speed
     /// have restitution applied (will bounce).
     pub restitution_threshold: f32,
+    /// Number of post-solve restitution passes. Zero disables bounce.
+    pub restitution_iterations: i32,
+    /// Include non-bouncing contacts in restitution passes.
+    pub enable_restitution_propagation: bool,
     /// Threshold speed for hit events. Usually meters per second.
     pub hit_event_threshold: f32,
     /// Contact stiffness. Cycles per second.
@@ -175,6 +178,8 @@ pub fn default_world_def() -> WorldDef {
         gravity: Vec2 { x: 0.0, y: -10.0 },
         hit_event_threshold: 1.0 * length_units,
         restitution_threshold: 1.0 * length_units,
+        restitution_iterations: 2,
+        enable_restitution_propagation: false,
         contact_speed: 3.0 * length_units,
         contact_hertz: 30.0,
         contact_damping_ratio: 10.0,

@@ -152,6 +152,32 @@ fn clip_polygons(
 /// Find the max separation between poly1 and poly2 using edge normals from
 /// poly1. Returns (max separation, edge index). (static b2FindMaxSeparation)
 fn find_max_separation(poly1: &Polygon, poly2: &Polygon) -> (f32, i32) {
+    // Evaluate the first polygon's four face normals in parallel. Shorter
+    // polygons use initialized padding which is excluded from the reduction.
+    if poly1.count <= 4 {
+        use crate::contact_solver::wide::FloatW;
+        let nx = FloatW(std::array::from_fn(|i| poly1.normals[i].x));
+        let ny = FloatW(std::array::from_fn(|i| poly1.normals[i].y));
+        let px = FloatW(std::array::from_fn(|i| poly1.vertices[i].x));
+        let py = FloatW(std::array::from_fn(|i| poly1.vertices[i].y));
+        let mut separation = FloatW::splat(f32::MAX);
+        for q in &poly2.vertices[..poly2.count as usize] {
+            let dx = FloatW::splat(q.x).sub(px);
+            let dy = FloatW::splat(q.y).sub(py);
+            separation = separation.min(nx.mul(dx).add(ny.mul(dy)));
+        }
+        let mut best = (-f32::MAX, 0);
+        for (i, &s) in separation.0[..poly1.count as usize].iter().enumerate() {
+            if s > best.0 {
+                best = (s, i as i32);
+            }
+        }
+        return best;
+    }
+    scalar_separation(poly1, poly2)
+}
+
+fn scalar_separation(poly1: &Polygon, poly2: &Polygon) -> (f32, i32) {
     let count1 = poly1.count as usize;
     let count2 = poly2.count as usize;
     let n1s = &poly1.normals;
@@ -384,4 +410,22 @@ pub fn collide_segment_and_polygon(
 ) -> LocalManifold {
     let polygon_a = make_capsule_polygon(segment_a.point1, segment_a.point2, 0.0);
     collide_polygons(&polygon_a, polygon_b, xf)
+}
+
+#[test]
+fn packed_separation_matches_scalar_for_ties_and_inactive_lanes() {
+    use crate::geometry::make_box;
+    let mut a = make_box(1., 1.);
+    let mut b = a;
+    for n in 2..=4 {
+        a.count = n;
+        for k in -64..=64 {
+            b.vertices = make_box(1., 1.).vertices;
+            for v in &mut b.vertices {
+                v.x += k as f32 * 0.0625;
+                v.y -= k as f32 * 0.03125;
+            }
+            assert_eq!(find_max_separation(&a, &b), scalar_separation(&a, &b));
+        }
+    }
 }

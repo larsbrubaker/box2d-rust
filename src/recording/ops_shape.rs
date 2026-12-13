@@ -237,6 +237,8 @@ fn r_chain_def(r: &mut SnapReader) -> ChainDef {
         return def;
     }
     def.points = (0..n).map(|_| r_vec2(r)).collect();
+    def.ghost1 = r_vec2(r);
+    def.ghost2 = r_vec2(r);
     let n = r.r_i32();
     if !r.check_count(n, 28) {
         return def;
@@ -560,6 +562,7 @@ mod tests {
                         Vec2 { x: 6.0, y: 2.0 },
                         Vec2 { x: 4.0, y: 3.0 },
                     ];
+                    chain_def.split_ghost_vertices();
                     chain = Some(create_chain(&mut world, chain_body, &chain_def));
                 }
                 20 => {

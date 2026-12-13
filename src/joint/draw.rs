@@ -39,6 +39,25 @@ pub fn draw_joint(draw: &mut dyn DebugDraw, world: &World, joint: &Joint) {
             draw.draw_line(p_a, p_b, HexColor::GOLD);
         }
 
+        JointType::Mover => draw.draw_point(p_b, 8., HexColor::PLUM),
+        JointType::Pogo => draw.draw_line(p_a, p_b, HexColor::LIGHT_GRAY),
+        JointType::MotionLock => {
+            use crate::math_functions::{mul_rot, neg, rot_get_x_axis, rot_get_y_axis};
+            let q = mul_rot(xf_a.q, joint_sim.local_frame_a.q);
+            for (i, (axis, color)) in [
+                (rot_get_x_axis(q), HexColor::RED),
+                (rot_get_y_axis(q), HexColor::GREEN),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if joint_sim.motion_lock().lock_linear[i] {
+                    let off = mul_sv(0.25 * scale, axis);
+                    draw.draw_line(offset_pos(p_a, neg(off)), offset_pos(p_a, off), color);
+                }
+            }
+            draw.draw_line(p_a, p_b, HexColor::DARK_SEA_GREEN);
+        }
         JointType::Motor => {
             draw.draw_point(p_a, 8.0, HexColor::YELLOW_GREEN);
             draw.draw_point(p_b, 8.0, HexColor::PLUM);

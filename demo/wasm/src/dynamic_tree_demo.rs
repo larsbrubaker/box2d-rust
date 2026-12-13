@@ -1,5 +1,4 @@
 //! Dynamic Tree sample bindings (`sample_collision.cpp` DynamicTree).
-//! Browser uses C debug grid defaults (100×100), disclosed as partial.
 
 use wasm_bindgen::prelude::*;
 
@@ -8,7 +7,6 @@ use box2d_rust::math_functions::{Aabb, Vec2};
 
 struct Proxy {
     position: Vec2,
-    #[allow(dead_code)]
     width: Vec2, // C Proxy.width (sample_collision.cpp)
     box_: Aabb,
     fat_box: Aabb,
@@ -42,12 +40,16 @@ fn aabb_margin() -> Vec2 {
 impl TreeDemo {
     #[wasm_bindgen(constructor)]
     pub fn new() -> TreeDemo {
+        Self::with_size(100)
+    }
+    pub fn with_size(n: i32) -> TreeDemo {
+        let n = n.clamp(0, 1000);
         let mut d = TreeDemo {
             tree: DynamicTree::new(16),
             proxies: Vec::new(),
             // sample_collision.cpp:489-490 m_isDebug defaults
-            row_count: 100,
-            column_count: 100,
+            row_count: n,
+            column_count: n,
             fill: 0.25,
             grid: 1.0,
             ratio: 5.0,
@@ -73,7 +75,7 @@ impl TreeDemo {
 
     fn float_range(&mut self, lo: f32, hi: f32) -> f32 {
         let r = (self.next_u() & 0x7fff) as f32 / 0x7fff as f32;
-        (1.0 - r) * lo + r * hi
+        (hi - lo) * r + lo
     }
 
     fn random_float(&mut self) -> f32 {
@@ -191,18 +193,26 @@ impl TreeDemo {
                 // Incremental moves
                 let n = self.proxies.len();
                 for i in 0..n {
-                    if self.float_range(0.0, 1.0) > self.move_fraction {
+                    if self.float_range(0.0, 1.0) >= self.move_fraction {
                         continue;
                     }
-                    let dx = self.float_range(-self.move_delta, self.move_delta);
-                    let dy = self.float_range(-self.move_delta, self.move_delta);
+                    let dx = self.move_delta * self.random_float();
+                    let dy = self.move_delta * self.random_float();
                     let p = &mut self.proxies[i];
                     p.position.x += dx;
                     p.position.y += dy;
-                    p.box_.lower_bound.x += dx;
-                    p.box_.lower_bound.y += dy;
-                    p.box_.upper_bound.x += dx;
-                    p.box_.upper_bound.y += dy;
+                    // Upstream predicts one additional displacement for the tight bounds.
+                    p.box_.lower_bound = Vec2 {
+                        x: p.position.x + dx,
+                        y: p.position.y + dy,
+                    };
+                    p.box_.upper_bound = Vec2 {
+                        x: p.box_.lower_bound.x + p.width.x,
+                        y: p.box_.lower_bound.y + p.width.y,
+                    };
+                    if box2d_rust::math_functions::aabb_contains(p.fat_box, p.box_) {
+                        continue;
+                    }
                     let margin = aabb_margin();
                     p.fat_box.lower_bound = Vec2 {
                         x: p.box_.lower_bound.x - margin.x,

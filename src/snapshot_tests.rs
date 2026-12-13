@@ -161,6 +161,7 @@ fn build_scene(out_ids: &mut Option<SnapshotIds>) -> World {
         ];
         chain_def.materials = vec![chain_mat];
         chain_def.is_loop = false;
+        chain_def.split_ghost_vertices();
         held_chain = create_chain(&mut world, chain_body_id, &chain_def);
     }
 

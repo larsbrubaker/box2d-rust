@@ -1,13 +1,6 @@
 // Port of contact_solver.h/.c: the scalar contact constraint kernels.
 //
-// The C file has scalar "overflow" kernels plus SIMD "wide" kernels used for
-// graph-color contacts (with a per-lane scalar emulation when no SIMD target
-// is enabled). The wide kernels compute exactly the same per-contact float
-// sequence as the scalar kernels because bodies within a color are disjoint,
-// so this serial port routes every color through the scalar kernels; the
-// solver iterates colors in order (overflow last, matching the C stage
-// layout).
-//
+// Colored contacts run the wide kernels, overflow runs the scalar kernels.
 // The C stores per-color constraint arrays in arena scratch pointed to by
 // b2GraphColor; the Rust solve pass owns them as local Vecs and passes
 // parallel slices in.
@@ -26,9 +19,10 @@
 //
 // bring-up: called by the solver slice.
 
-// Wide (SIMD) contact solver: the graph-color contacts run four lanes at a
+// Wide (SIMD) contact solver: the graph-color contacts run four or eight lanes at a
 // time through these submodules, while the overflow color keeps the scalar
 // kernels below. See wide.rs for why the wide path is bit-identical.
+const LANES: usize = 4;
 pub mod wide;
 pub mod wide_kernels;
 
@@ -36,8 +30,8 @@ use crate::body::{body_flags, BodyState, IDENTITY_BODY_STATE};
 use crate::contact::ContactSim;
 use crate::core::NULL_INDEX;
 use crate::math_functions::{
-    add, clamp_float, cross, cross_sv, dot, max_float, mul_add, mul_sub, mul_sv, right_perp,
-    rotate_vector, sub, Vec2, VEC2_ZERO,
+    add, clamp_float, cross, cross_sv, dot, max_float, min_float, mul_add, mul_sub, mul_sv,
+    right_perp, rotate_vector, sub, Vec2, VEC2_ZERO,
 };
 use crate::solver::{Softness, StepContext};
 
@@ -51,6 +45,7 @@ pub struct ContactConstraintPoint {
     pub normal_impulse: f32,
     pub tangent_impulse: f32,
     pub total_normal_impulse: f32,
+    pub restitution_impulse: f32,
     pub normal_mass: f32,
     pub tangent_mass: f32,
 }
@@ -166,13 +161,15 @@ pub fn prepare_contacts(
             cp.normal_impulse = warm_start_scale * mp.normal_impulse;
             cp.tangent_impulse = warm_start_scale * mp.tangent_impulse;
             cp.total_normal_impulse = 0.0;
+            cp.restitution_impulse = 0.;
 
             let r_a = mp.anchor_a;
             let r_b = mp.anchor_b;
 
             cp.anchor_a = r_a;
             cp.anchor_b = r_b;
-            cp.base_separation = mp.separation - dot(sub(r_b, r_a), normal);
+            cp.base_separation = crate::contact_solver::toi_separation(contact_sim, mp.separation)
+                - dot(sub(r_b, r_a), normal);
 
             let rn_a = cross(r_a, normal);
             let rn_b = cross(r_b, normal);
@@ -311,107 +308,92 @@ pub fn solve_contacts(
         let softness = constraint.softness;
 
         let point_count = constraint.point_count;
-        let mut total_normal_impulse = 0.0;
-
-        // Non-penetration
-        for cp in &mut constraint.points[..point_count as usize] {
-            // fixed anchor points
+        // Evaluate the Jacobian rows against the same pair of velocities.
+        // Account for preceding rows via the off-diagonal mass terms.
+        let count = point_count as usize;
+        let mut rn_a = [0.; 2];
+        let mut rn_b = [0.; 2];
+        let mut rt_a = [0.; 2];
+        let mut rt_b = [0.; 2];
+        let mut n = [0.; 2];
+        let mut t = [0.; 2];
+        let dv = sub(v_b, v_a);
+        let vnc = dot(dv, normal);
+        let mut total_normal_impulse = 0.;
+        for (j, cp) in constraint.points[..count].iter_mut().enumerate() {
             let r_a = cp.anchor_a;
             let r_b = cp.anchor_b;
-
-            // compute current separation
-            // this is subject to round-off error if the anchor is far from the
-            // body center of mass
+            rn_a[j] = cross(r_a, normal);
+            rn_b[j] = cross(r_b, normal);
             let ds = add(dp, sub(rotate_vector(dq_b, r_b), rotate_vector(dq_a, r_a)));
             let s = cp.base_separation + dot(ds, normal);
-
-            let mut velocity_bias = 0.0;
-            let mut mass_scale = 1.0;
-            let mut impulse_scale = 0.0;
-            if s > 0.0 {
-                // speculative bias
-                velocity_bias = s * inv_h;
+            let (bias, scale, feedback) = if s > 0. {
+                (s * inv_h, 1., 0.)
             } else if use_bias {
-                velocity_bias =
-                    max_float(softness.mass_scale * softness.bias_rate * s, -contact_speed);
-                mass_scale = softness.mass_scale;
-                impulse_scale = softness.impulse_scale;
+                (
+                    max_float(softness.mass_scale * softness.bias_rate * s, -contact_speed),
+                    softness.mass_scale,
+                    softness.impulse_scale,
+                )
+            } else {
+                (0., 1., 0.)
+            };
+            let mut vn = vnc + w_b * rn_b[j] - w_a * rn_a[j];
+            for k in 0..j {
+                vn += (m_a + m_b + i_a * rn_a[k] * rn_a[j] + i_b * rn_b[k] * rn_b[j]) * n[k];
             }
-
-            // relative normal velocity at contact
-            let vr_a = add(v_a, cross_sv(w_a, r_a));
-            let vr_b = add(v_b, cross_sv(w_b, r_b));
-            let vn = dot(sub(vr_b, vr_a), normal);
-
-            // incremental normal impulse
-            let mut impulse = -cp.normal_mass * (mass_scale * vn + velocity_bias)
-                - impulse_scale * cp.normal_impulse;
-
-            // clamp the accumulated impulse
-            let new_impulse = max_float(cp.normal_impulse + impulse, 0.0);
-            impulse = new_impulse - cp.normal_impulse;
-            cp.normal_impulse = new_impulse;
-            cp.total_normal_impulse += impulse;
-
-            total_normal_impulse += new_impulse;
-
-            // apply normal impulse
-            let p = mul_sv(impulse, normal);
-            v_a = mul_sub(v_a, m_a, p);
-            w_a -= i_a * cross(r_a, p);
-
-            v_b = mul_add(v_b, m_b, p);
-            w_b += i_b * cross(r_b, p);
+            n[j] = max_float(
+                -cp.normal_mass * (scale * vn + bias) - feedback * cp.normal_impulse,
+                -cp.normal_impulse,
+            );
+            cp.normal_impulse += n[j];
+            cp.total_normal_impulse += n[j];
+            total_normal_impulse += cp.normal_impulse;
         }
-
+        let mut rolling = 0.;
         if !use_bias {
-            // Friction
-            for j in 0..point_count as usize {
-                let cp = &mut constraint.points[j];
-
-                // fixed anchor points
-                let r_a = cp.anchor_a;
-                let r_b = cp.anchor_b;
-
-                // relative tangent velocity at contact
-                let vr_b = add(v_b, cross_sv(w_b, r_b));
-                let vr_a = add(v_a, cross_sv(w_a, r_a));
-
-                // vt = dot(vrB - sB * tangent - (vrA + sA * tangent), tangent)
-                //    = dot(vrB - vrA, tangent) - (sA + sB)
-                let vt = dot(sub(vr_b, vr_a), tangent) - constraint.tangent_speed;
-
-                // incremental tangent impulse
-                let mut impulse = cp.tangent_mass * (-vt);
-
-                // clamp the accumulated force
-                let max_friction = friction * cp.normal_impulse;
-                let new_impulse =
-                    clamp_float(cp.tangent_impulse + impulse, -max_friction, max_friction);
-                impulse = new_impulse - cp.tangent_impulse;
-                cp.tangent_impulse = new_impulse;
-
-                // apply tangent impulse
-                let p = mul_sv(impulse, tangent);
-                v_a = mul_sub(v_a, m_a, p);
-                w_a -= i_a * cross(r_a, p);
-                v_b = mul_add(v_b, m_b, p);
-                w_b += i_b * cross(r_b, p);
+            let mut spin = w_b - w_a;
+            for j in 0..count {
+                spin += (i_a * rn_a[j] + i_b * rn_b[j]) * n[j];
             }
+            let old = constraint.rolling_impulse;
+            let limit = constraint.rolling_resistance * total_normal_impulse;
+            constraint.rolling_impulse =
+                clamp_float(old - constraint.rolling_mass * spin, -limit, limit);
+            rolling = constraint.rolling_impulse - old;
 
-            // Rolling resistance
-            {
-                let mut delta_lambda = -constraint.rolling_mass * (w_b - w_a);
-                let lambda = constraint.rolling_impulse;
-                let max_lambda = constraint.rolling_resistance * total_normal_impulse;
-                constraint.rolling_impulse =
-                    clamp_float(lambda + delta_lambda, -max_lambda, max_lambda);
-                delta_lambda = constraint.rolling_impulse - lambda;
-
-                w_a -= i_a * delta_lambda;
-                w_b += i_b * delta_lambda;
+            let vtc = dot(dv, tangent) - constraint.tangent_speed;
+            for (j, cp) in constraint.points[..count].iter_mut().enumerate() {
+                rt_a[j] = cross(cp.anchor_a, tangent);
+                rt_b[j] = cross(cp.anchor_b, tangent);
+                let mut vt =
+                    vtc + w_b * rt_b[j] - w_a * rt_a[j] + (i_a * rt_a[j] + i_b * rt_b[j]) * rolling;
+                for k in 0..count {
+                    vt += (i_a * rt_a[j] * rn_a[k] + i_b * rt_b[j] * rn_b[k]) * n[k];
+                }
+                for k in 0..j {
+                    vt += (m_a + m_b + i_a * rt_a[k] * rt_a[j] + i_b * rt_b[k] * rt_b[j]) * t[k];
+                }
+                let limit = friction * cp.normal_impulse;
+                t[j] = clamp_float(
+                    -cp.tangent_mass * vt,
+                    -limit - cp.tangent_impulse,
+                    limit - cp.tangent_impulse,
+                );
+                cp.tangent_impulse += t[j];
             }
         }
+        let mut angular_a = rolling;
+        let mut angular_b = rolling;
+        for j in 0..count {
+            angular_a += n[j] * rn_a[j] + t[j] * rt_a[j];
+            angular_b += n[j] * rn_b[j] + t[j] * rt_b[j];
+        }
+        let p = add(mul_sv(n[0] + n[1], normal), mul_sv(t[0] + t[1], tangent));
+        v_a = mul_sub(v_a, m_a, p);
+        w_a -= i_a * angular_a;
+        v_b = mul_add(v_b, m_b, p);
+        w_b += i_b * angular_b;
 
         if state_a.flags & body_flags::DYNAMIC_FLAG != 0 {
             state_a.linear_velocity = v_a;
@@ -437,7 +419,7 @@ pub fn apply_restitution(
 
     for constraint in constraints.iter_mut() {
         let restitution = constraint.restitution;
-        if restitution == 0.0 {
+        if !context.enable_restitution_propagation && restitution == 0.0 {
             continue;
         }
 
@@ -469,35 +451,45 @@ pub fn apply_restitution(
         let normal = constraint.normal;
         let point_count = constraint.point_count;
 
-        // it is possible to get more accurate restitution by iterating
-        // this only makes a difference if there are two contact points
+        let dp = sub(state_b.delta_position, state_a.delta_position);
         for cp in &mut constraint.points[..point_count as usize] {
-            // if the normal impulse is zero then there was no collision
-            // this skips speculative contact points that didn't generate an
-            // impulse. The max normal impulse is used in case there was a
-            // collision that moved away within the sub-step process
-            if cp.relative_velocity > -threshold || cp.total_normal_impulse == 0.0 {
-                continue;
-            }
-
-            // fixed anchor points
             let r_a = cp.anchor_a;
             let r_b = cp.anchor_b;
-
+            let compression = cp.total_normal_impulse - cp.restitution_impulse;
+            let armed = restitution > 0. && cp.relative_velocity < -threshold && compression > 0.;
+            let bias = if armed {
+                restitution * cp.relative_velocity
+            } else {
+                let ds = add(
+                    dp,
+                    sub(
+                        rotate_vector(state_b.delta_rotation, r_b),
+                        rotate_vector(state_a.delta_rotation, r_a),
+                    ),
+                );
+                let s = cp.base_separation + dot(ds, normal);
+                if s > 0. {
+                    s * context.inv_h
+                } else {
+                    0.
+                }
+            };
             // relative normal velocity at contact
             let vr_b = add(v_b, cross_sv(w_b, r_b));
             let vr_a = add(v_a, cross_sv(w_a, r_a));
             let vn = dot(sub(vr_b, vr_a), normal);
 
-            // compute normal impulse
-            let mut impulse = -cp.normal_mass * (vn + restitution * cp.relative_velocity);
-
-            // clamp the accumulated impulse
-            let new_impulse = max_float(cp.normal_impulse + impulse, 0.0);
-            impulse = new_impulse - cp.normal_impulse;
-            cp.normal_impulse = new_impulse;
+            let mut impulse =
+                max_float(cp.normal_impulse - cp.normal_mass * (vn + bias), 0.) - cp.normal_impulse;
+            let approach = min_float(max_float(-cp.normal_mass * vn, 0.), max_float(impulse, 0.));
+            if armed {
+                // Poisson restitution limits the returned impulse to the energy budget.
+                let allowance = restitution * (compression + approach) - cp.restitution_impulse;
+                impulse = min_float(impulse, approach + max_float(allowance, 0.));
+            }
+            cp.normal_impulse += impulse;
+            cp.restitution_impulse += impulse - approach;
             cp.total_normal_impulse += impulse;
-
             // apply contact impulse
             let p = mul_sv(impulse, normal);
             v_a = mul_sub(v_a, m_a, p);
@@ -534,5 +526,16 @@ pub fn store_impulses(constraints: &[ContactConstraint], contacts: &mut [Contact
         }
 
         manifold.rolling_impulse = constraint.rolling_impulse;
+    }
+}
+
+/// Lift shallow overlaps after a sweep so they use rigid speculative bias.
+pub(crate) fn toi_separation(contact: &ContactSim, s: f32) -> f32 {
+    if contact.sim_flags & crate::contact::contact_flags::SIM_HAD_TIME_OF_IMPACT != 0
+        && s > -crate::constants::linear_slop()
+    {
+        max_float(s, 0.01 * crate::constants::linear_slop())
+    } else {
+        s
     }
 }

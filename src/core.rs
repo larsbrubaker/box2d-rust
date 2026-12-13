@@ -132,6 +132,15 @@ pub fn round_up_power_of2(x: i32) -> i32 {
     1 << (32 - clz32((x as u32) - 1))
 }
 
+/// Native contact block width. The scalar fallback also uses four lanes.
+pub fn get_simd_width() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        return 8;
+    }
+    4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

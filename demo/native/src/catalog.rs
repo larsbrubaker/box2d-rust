@@ -206,7 +206,7 @@ pub const SCENES: &[&[Scene]] = &[
         ),
     ],
     &[
-        ("Dynamic Mover", [0.0, 5.0, 10.0], -10.0, &[]),
+        ("Dynamic Mover", [20.0, 9.0, 10.0], -10.0, &[]),
         (
             "Geometric Mover",
             [2.0, 9.0, 10.0],
@@ -224,12 +224,7 @@ pub const SCENES: &[&[Scene]] = &[
         ),
         ("Dynamic Tree", [500.0, 500.0, 525.0], 0.0, &[]),
         ("Manifold", [1.8, 0.0, 11.25], 0.0, &[]),
-        (
-            "Overlap World",
-            [0.0, 10.0, 17.5],
-            0.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Collision-Overlap_World.json")),
-        ),
+        ("Overlap World", [0.0, 10.0, 17.5], 0.0, &[]),
         ("Ray Cast", [0.0, 20.0, 17.5], 0.0, &[]),
         ("Shape Cast", [0.0, 0.25, 3.0], 0.0, &[]),
         ("Shape Distance", [0.0, 0.0, 3.0], 0.0, &[]),
@@ -451,28 +446,15 @@ pub const SCENES: &[&[Scene]] = &[
     joints::JOINTS,
     &[("Viewer", [0.0, 5.0, 10.0], -10.0, &[])],
     &[
-        (
-            "Box Restitution",
-            [0.0, 5.0, 10.0],
-            -10.0,
-            include_bytes!(concat!(
-                env!("OUT_DIR"),
-                "/Restitution-Box_Restitution.json"
-            )),
-        ),
-        ("Circle Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Circle Stack Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Restitution Propagation", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Rotated Box Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Single Box Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Single Circle Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        ("Two Box Restitution", [0.0, 5.0, 10.0], -10.0, &[]),
-        (
-            "Varying",
-            [4.0, 17.0, 27.5],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Restitution-Varying.json")),
-        ),
+        ("Box Restitution", [0., 8., 10.], 0., &[]),
+        ("Circle Restitution", [0., 5., 10.], -10., &[]),
+        ("Circle Stack Restitution", [0., 2.5, 6.], 0., &[]),
+        ("Restitution Propagation", [0., 4., 10.], -10., &[]),
+        ("Rotated Box Restitution", [0., 4., 14.], -10., &[]),
+        ("Single Box Restitution", [0., 5., 8.], -10., &[]),
+        ("Single Circle Restitution", [0., 5., 8.], -10., &[]),
+        ("Two Box Restitution", [0., 3., 5.], -10., &[]),
+        ("Varying", [4., 17., 27.5], -10., &[]),
     ],
     &[
         (

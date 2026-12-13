@@ -36,6 +36,8 @@ pub const OP_WORLD_SET_MAXIMUM_LINEAR_SPEED: u8 = 0x0A;
 pub const OP_WORLD_ENABLE_WARM_STARTING: u8 = 0x0B;
 pub const OP_WORLD_REBUILD_STATIC_TREE: u8 = 0x0C;
 pub const OP_WORLD_ENABLE_SPECULATIVE: u8 = 0x0D;
+pub const OP_WORLD_SET_RESTITUTION_ITERATIONS: u8 = 0x0E;
+pub const OP_WORLD_ENABLE_RESTITUTION_PROPAGATION: u8 = 0x0F;
 pub const OP_STEP: u8 = 0x80;
 pub const OP_STATE_HASH: u8 = 0xF1;
 pub const OP_RECORDING_BOUNDS: u8 = 0xF2;
@@ -329,6 +331,14 @@ pub(crate) fn dispatch_world_op(opcode: u8, r: &mut SnapReader, world: &mut Worl
             let _ = r.r_u32();
             let flag = r.r_bool();
             crate::world::world_enable_continuous(world, flag);
+        }
+        OP_WORLD_SET_RESTITUTION_ITERATIONS => {
+            let _ = r.r_u32();
+            crate::world::world_set_restitution_iterations(world, r.r_i32());
+        }
+        OP_WORLD_ENABLE_RESTITUTION_PROPAGATION => {
+            let _ = r.r_u32();
+            crate::world::world_enable_restitution_propagation(world, r.r_bool());
         }
         OP_WORLD_SET_RESTITUTION_THRESHOLD => {
             let _ = r.r_u32();

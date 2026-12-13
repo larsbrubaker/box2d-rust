@@ -1,12 +1,12 @@
 // Wide (SIMD) contact constraint kernels, ported from the b2*ContactsTask
-// functions in contact_solver.c. These run the graph-color contacts four lanes
+// functions in contact_solver.c. These run the graph-color contacts one block
 // at a time; the overflow color keeps the scalar kernels in
 // contact_solver.rs. Bodies within a graph color are disjoint, so gather /
 // scatter over lane indices is race-free and the per-lane arithmetic is
 // bit-identical to the scalar path (see wide.rs for the op-composition rules).
 //
 // A color's constraints are stored in a `Vec<ContactConstraintWide>` sized in
-// blocks of SIMD_WIDTH (ceil(count / 4)). The Vec is zero-initialized so the
+// blocks of SIMD_WIDTH (ceil(count / SIMD_WIDTH)). The Vec is zero-initialized so the
 // dead tail lanes of the last block carry null indices (stored 0) and zero
 // data; gather returns identity for them and scatter skips them, so they have
 // no effect. This mirrors the C, which zeroes remainder lanes in solver setup
@@ -17,13 +17,13 @@
 //
 // bring-up: called by the solver slice for graph colors.
 //
-// The prepare/store lane writes index a block by (i / 4, i % 4); the range
+// The prepare/store lane writes index a block by (i / SIMD_WIDTH, i % SIMD_WIDTH); the range
 // loops mirror the C's lane fill and are clearer than an iterator here.
 #![allow(clippy::needless_range_loop)]
 
-use super::wide::{
-    cross_w, dot_w, gather_bodies, rotate_vector_w, scatter_bodies, FloatW, Vec2W, SIMD_WIDTH,
-};
+#[path = "parallel.rs"]
+pub mod parallel;
+use super::wide::{cross_w, dot_w, gather_bodies, rotate_vector_w, FloatW, Vec2W, SIMD_WIDTH};
 use crate::body::BodyState;
 use crate::contact::ContactSim;
 use crate::core::NULL_INDEX;
@@ -32,7 +32,7 @@ use crate::math_functions::min_float;
 use crate::math_functions::{cross, dot, right_perp, sub, Vec2};
 use crate::solver::{make_soft, StepContext};
 
-/// Struct-of-lane-arrays contact constraint for four contacts. (b2ContactConstraintWide)
+/// Struct-of-lane-arrays contact constraint for one block. (b2ContactConstraintWide)
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ContactConstraintWide {
     /// base-1 body sim indices, 0 for null
@@ -69,12 +69,14 @@ pub struct ContactConstraintWide {
     pub normal_mass2: FloatW,
     pub tangent_mass2: FloatW,
     pub restitution: FloatW,
+    pub restitution_impulse1: FloatW,
+    pub restitution_impulse2: FloatW,
     pub relative_velocity1: FloatW,
     pub relative_velocity2: FloatW,
 }
 
 /// Number of wide blocks needed for `contact_count` contacts.
-#[inline]
+#[inline(always)]
 pub fn wide_block_count(contact_count: usize) -> usize {
     contact_count.div_ceil(SIMD_WIDTH)
 }
@@ -83,6 +85,7 @@ pub fn wide_block_count(contact_count: usize) -> usize {
 /// sized `wide_block_count(contacts.len())` and zero-initialized; only live
 /// lanes are written. (b2PrepareContactsTask, per color)
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 pub fn prepare_contacts_wide(
     wide: &mut [ContactConstraintWide],
     contacts: &[ContactSim],
@@ -181,6 +184,8 @@ pub fn prepare_contacts_wide(
         constraint.friction.0[lane] = contact_sim.friction;
         constraint.tangent_speed.0[lane] = contact_sim.tangent_speed;
         constraint.restitution.0[lane] = contact_sim.restitution;
+        constraint.restitution_impulse1.0[lane] = 0.;
+        constraint.restitution_impulse2.0[lane] = 0.;
         constraint.rolling_resistance.0[lane] = contact_sim.rolling_resistance;
         constraint.rolling_impulse.0[lane] = warm_start_scale * manifold.rolling_impulse;
 
@@ -201,7 +206,9 @@ pub fn prepare_contacts_wide(
             constraint.anchor_b1.x.0[lane] = r_b.x;
             constraint.anchor_b1.y.0[lane] = r_b.y;
 
-            constraint.base_separation1.0[lane] = mp.separation - dot(sub(r_b, r_a), normal);
+            constraint.base_separation1.0[lane] =
+                crate::contact_solver::toi_separation(contact_sim, mp.separation)
+                    - dot(sub(r_b, r_a), normal);
 
             constraint.normal_impulse1.0[lane] = warm_start_scale * mp.normal_impulse;
             constraint.tangent_impulse1.0[lane] = warm_start_scale * mp.tangent_impulse;
@@ -209,12 +216,12 @@ pub fn prepare_contacts_wide(
 
             let rn_a = cross(r_a, normal);
             let rn_b = cross(r_b, normal);
-            let k_normal = m_a + m_b + i_a * rn_a * rn_a + i_b * rn_b * rn_b;
+            let k_normal = m_a + m_b + i_a * (rn_a * rn_a) + i_b * (rn_b * rn_b);
             constraint.normal_mass1.0[lane] = if k_normal > 0.0 { 1.0 / k_normal } else { 0.0 };
 
             let rt_a = cross(r_a, tangent);
             let rt_b = cross(r_b, tangent);
-            let k_tangent = m_a + m_b + i_a * rt_a * rt_a + i_b * rt_b * rt_b;
+            let k_tangent = m_a + m_b + i_a * (rt_a * rt_a) + i_b * (rt_b * rt_b);
             constraint.tangent_mass1.0[lane] = if k_tangent > 0.0 {
                 1.0 / k_tangent
             } else {
@@ -236,7 +243,9 @@ pub fn prepare_contacts_wide(
             constraint.anchor_b2.x.0[lane] = r_b.x;
             constraint.anchor_b2.y.0[lane] = r_b.y;
 
-            constraint.base_separation2.0[lane] = mp.separation - dot(sub(r_b, r_a), normal);
+            constraint.base_separation2.0[lane] =
+                crate::contact_solver::toi_separation(contact_sim, mp.separation)
+                    - dot(sub(r_b, r_a), normal);
 
             constraint.normal_impulse2.0[lane] = warm_start_scale * mp.normal_impulse;
             constraint.tangent_impulse2.0[lane] = warm_start_scale * mp.tangent_impulse;
@@ -244,12 +253,12 @@ pub fn prepare_contacts_wide(
 
             let rn_a = cross(r_a, normal);
             let rn_b = cross(r_b, normal);
-            let k_normal = m_a + m_b + i_a * rn_a * rn_a + i_b * rn_b * rn_b;
+            let k_normal = m_a + m_b + i_a * (rn_a * rn_a) + i_b * (rn_b * rn_b);
             constraint.normal_mass2.0[lane] = if k_normal > 0.0 { 1.0 / k_normal } else { 0.0 };
 
             let rt_a = cross(r_a, tangent);
             let rt_b = cross(r_b, tangent);
-            let k_tangent = m_a + m_b + i_a * rt_a * rt_a + i_b * rt_b * rt_b;
+            let k_tangent = m_a + m_b + i_a * (rt_a * rt_a) + i_b * (rt_b * rt_b);
             constraint.tangent_mass2.0[lane] = if k_tangent > 0.0 {
                 1.0 / k_tangent
             } else {
@@ -277,10 +286,14 @@ pub fn prepare_contacts_wide(
 }
 
 /// (b2WarmStartContactsTask, per color)
-pub fn warm_start_contacts_wide(wide: &mut [ContactConstraintWide], states: &mut [BodyState]) {
+#[inline(always)]
+pub fn warm_start_contacts_wide(
+    wide: &mut [ContactConstraintWide],
+    states: &mut (impl parallel::Velocities + ?Sized),
+) {
     for c in wide.iter_mut() {
-        let mut b_a = gather_bodies(states, &c.index_a);
-        let mut b_b = gather_bodies(states, &c.index_b);
+        let mut b_a = gather_bodies(states.read(), &c.index_a);
+        let mut b_b = gather_bodies(states.read(), &c.index_b);
 
         let tangent_x = c.normal.y;
         let tangent_y = FloatW::zero().sub(c.normal.x);
@@ -334,15 +347,16 @@ pub fn warm_start_contacts_wide(wide: &mut [ContactConstraintWide], states: &mut
         b_a.w = b_a.w.mul_sub(c.inv_i_a, c.rolling_impulse);
         b_b.w = b_b.w.mul_add(c.inv_i_b, c.rolling_impulse);
 
-        scatter_bodies(states, &c.index_a, &b_a);
-        scatter_bodies(states, &c.index_b, &b_b);
+        states.scatter(&c.index_a, &b_a);
+        states.scatter(&c.index_b, &b_b);
     }
 }
 
 /// (b2SolveContactsTask, per color)
+#[inline(always)]
 pub fn solve_contacts_wide(
     wide: &mut [ContactConstraintWide],
-    states: &mut [BodyState],
+    states: &mut (impl parallel::Velocities + ?Sized),
     context: &StepContext,
     use_bias: bool,
 ) {
@@ -352,267 +366,213 @@ pub fn solve_contacts_wide(
     let zero = FloatW::zero();
 
     for c in wide.iter_mut() {
-        let mut b_a = gather_bodies(states, &c.index_a);
-        let mut b_b = gather_bodies(states, &c.index_b);
+        let mut b_a = gather_bodies(states.read(), &c.index_a);
+        let mut b_b = gather_bodies(states.read(), &c.index_b);
 
-        let (bias_rate, mass_scale, impulse_scale) = if use_bias {
-            (c.mass_scale.mul(c.bias_rate), c.mass_scale, c.impulse_scale)
-        } else {
-            (zero, one_w, zero)
-        };
-
-        let mut total_normal_impulse = zero;
-
+        let normal = c.normal;
         let dp = Vec2W {
             x: b_b.dp.x.sub(b_a.dp.x),
             y: b_b.dp.y.sub(b_a.dp.y),
         };
+        let separation = |a, b, base| {
+            let ra = rotate_vector_w(b_a.dq, a);
+            let rb = rotate_vector_w(b_b.dq, b);
+            dot_w(
+                normal,
+                Vec2W {
+                    x: dp.x.add(rb.x.sub(ra.x)),
+                    y: dp.y.add(rb.y.sub(ra.y)),
+                },
+            )
+            .add(base)
+        };
+        let s1 = separation(c.anchor_a1, c.anchor_b1, c.base_separation1);
+        let s2 = separation(c.anchor_a2, c.anchor_b2, c.base_separation2);
+        let ra1 = cross_w(c.anchor_a1, normal);
+        let rb1 = cross_w(c.anchor_b1, normal);
+        let ra2 = cross_w(c.anchor_a2, normal);
+        let rb2 = cross_w(c.anchor_b2, normal);
+        let wa1 = c.inv_i_a.mul(ra1);
+        let wb1 = c.inv_i_b.mul(rb1);
+        let wa2 = c.inv_i_a.mul(ra2);
+        let wb2 = c.inv_i_b.mul(rb2);
+        let inv_mass = c.inv_mass_a.add(c.inv_mass_b);
+        let k21 = inv_mass.add(wa1.mul(ra2).add(wb1.mul(rb2)));
+        let dv = Vec2W {
+            x: b_b.v.x.sub(b_a.v.x),
+            y: b_b.v.y.sub(b_a.v.y),
+        };
+        let dn = dot_w(dv, normal);
+        let vn1 = dn.add(b_b.w.mul(rb1).sub(b_a.w.mul(ra1)));
+        let vn2 = dn.add(b_b.w.mul(rb2).sub(b_a.w.mul(ra2)));
 
-        // point 1 non-penetration constraint
-        {
-            let r_a = c.anchor_a1;
-            let r_b = c.anchor_b1;
-
-            let rs_a = rotate_vector_w(b_a.dq, r_a);
-            let rs_b = rotate_vector_w(b_b.dq, r_b);
-
-            let ds = Vec2W {
-                x: dp.x.add(rs_b.x.sub(rs_a.x)),
-                y: dp.y.add(rs_b.y.sub(rs_a.y)),
+        // Accumulate both rows before writing either velocity. Row two depends
+        // on the impulse from row one through the off-diagonal mass coefficient.
+        let solve = |s: FloatW, vn: FloatW, mass: FloatW, old: FloatW| {
+            let spec = s.mul(inv_h);
+            let negative = if use_bias {
+                let separated = s.greater_than(zero);
+                let bias = FloatW::blend(
+                    c.mass_scale.mul(c.bias_rate).mul(s).max(contact_speed),
+                    spec,
+                    separated,
+                );
+                let scale = FloatW::blend(c.mass_scale, one_w, separated);
+                let feedback = FloatW::blend(c.impulse_scale, zero, separated);
+                mass.mul(scale.mul(vn).add(bias)).add(feedback.mul(old))
+            } else {
+                mass.mul(vn.add(zero.max(spec)))
             };
-            let s = dot_w(c.normal, ds).add(c.base_separation1);
-
-            let mask = s.greater_than(zero);
-            let spec_bias = s.mul(inv_h);
-            let soft_bias = bias_rate.mul(s).max(contact_speed);
-            let bias = FloatW::blend(soft_bias, spec_bias, mask);
-
-            let point_mass_scale = FloatW::blend(mass_scale, one_w, mask);
-            let point_impulse_scale = FloatW::blend(impulse_scale, zero, mask);
-
-            let dvx = b_b
-                .v
-                .x
-                .sub(b_b.w.mul(r_b.y))
-                .sub(b_a.v.x.sub(b_a.w.mul(r_a.y)));
-            let dvy = b_b
-                .v
-                .y
-                .add(b_b.w.mul(r_b.x))
-                .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
-            let vn = dvx.mul(c.normal.x).add(dvy.mul(c.normal.y));
-
-            let neg_impulse = c
-                .normal_mass1
-                .mul(point_mass_scale.mul(vn).add(bias))
-                .add(point_impulse_scale.mul(c.normal_impulse1));
-
-            let new_impulse = c.normal_impulse1.sub(neg_impulse).max(zero);
-            let impulse = new_impulse.sub(c.normal_impulse1);
-            c.normal_impulse1 = new_impulse;
-            c.total_normal_impulse1 = c.total_normal_impulse1.add(impulse);
-
-            total_normal_impulse = total_normal_impulse.add(new_impulse);
-
-            let px = impulse.mul(c.normal.x);
-            let py = impulse.mul(c.normal.y);
-
-            b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
-            b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
-            b_a.w = b_a.w.mul_sub(c.inv_i_a, r_a.x.mul(py).sub(r_a.y.mul(px)));
-
-            b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
-            b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
-            b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
-        }
-
-        // point 2 non-penetration constraint
-        {
-            let rs_a = rotate_vector_w(b_a.dq, c.anchor_a2);
-            let rs_b = rotate_vector_w(b_b.dq, c.anchor_b2);
-
-            let ds = Vec2W {
-                x: dp.x.add(rs_b.x.sub(rs_a.x)),
-                y: dp.y.add(rs_b.y.sub(rs_a.y)),
-            };
-            let s = dot_w(c.normal, ds).add(c.base_separation2);
-
-            let mask = s.greater_than(zero);
-            let spec_bias = s.mul(inv_h);
-            let soft_bias = bias_rate.mul(s).max(contact_speed);
-            let bias = FloatW::blend(soft_bias, spec_bias, mask);
-
-            let point_mass_scale = FloatW::blend(mass_scale, one_w, mask);
-            let point_impulse_scale = FloatW::blend(impulse_scale, zero, mask);
-
-            let r_a = c.anchor_a2;
-            let r_b = c.anchor_b2;
-
-            let dvx = b_b
-                .v
-                .x
-                .sub(b_b.w.mul(r_b.y))
-                .sub(b_a.v.x.sub(b_a.w.mul(r_a.y)));
-            let dvy = b_b
-                .v
-                .y
-                .add(b_b.w.mul(r_b.x))
-                .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
-            let vn = dvx.mul(c.normal.x).add(dvy.mul(c.normal.y));
-
-            let neg_impulse = c
-                .normal_mass2
-                .mul(point_mass_scale.mul(vn).add(bias))
-                .add(point_impulse_scale.mul(c.normal_impulse2));
-
-            let new_impulse = c.normal_impulse2.sub(neg_impulse).max(zero);
-            let impulse = new_impulse.sub(c.normal_impulse2);
-            c.normal_impulse2 = new_impulse;
-            c.total_normal_impulse2 = c.total_normal_impulse2.add(impulse);
-
-            total_normal_impulse = total_normal_impulse.add(new_impulse);
-
-            let px = impulse.mul(c.normal.x);
-            let py = impulse.mul(c.normal.y);
-
-            b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
-            b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
-            b_a.w = b_a.w.mul_sub(c.inv_i_a, r_a.x.mul(py).sub(r_a.y.mul(px)));
-
-            b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
-            b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
-            b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
-        }
-
+            negative.neg().max(old.neg())
+        };
+        let n1 = solve(s1, vn1, c.normal_mass1, c.normal_impulse1);
+        c.normal_impulse1 = c.normal_impulse1.add(n1);
+        c.total_normal_impulse1 = c.total_normal_impulse1.add(n1);
+        let n2 = solve(s2, vn2.mul_add(k21, n1), c.normal_mass2, c.normal_impulse2);
+        c.normal_impulse2 = c.normal_impulse2.add(n2);
+        c.total_normal_impulse2 = c.total_normal_impulse2.add(n2);
+        let mut angular_a = n1.mul(ra1).add(n2.mul(ra2));
+        let mut angular_b = n1.mul(rb1).add(n2.mul(rb2));
+        let sum = n1.add(n2);
+        let mut px = sum.mul(normal.x);
+        let mut py = sum.mul(normal.y);
         if !use_bias {
-            // Rolling resistance
+            let tangent = Vec2W {
+                x: normal.y,
+                y: normal.x.neg(),
+            };
+            let ta1 = cross_w(c.anchor_a1, tangent);
+            let tb1 = cross_w(c.anchor_b1, tangent);
+            let ta2 = cross_w(c.anchor_a2, tangent);
+            let tb2 = cross_w(c.anchor_b2, tangent);
+            let ua1 = c.inv_i_a.mul(ta1);
+            let ub1 = c.inv_i_b.mul(tb1);
+            let k31 = wa1.mul(ta1).add(wb1.mul(tb1));
+            let k32 = wa2.mul(ta1).add(wb2.mul(tb1));
+            let k41 = wa1.mul(ta2).add(wb1.mul(tb2));
+            let k42 = wa2.mul(ta2).add(wb2.mul(tb2));
+            let k43 = inv_mass.add(ua1.mul(ta2).add(ub1.mul(tb2)));
+            let dt = dot_w(dv, tangent).sub(c.tangent_speed);
+            let mut vt1 = dt
+                .add(b_b.w.mul(tb1).sub(b_a.w.mul(ta1)))
+                .mul_add(k31, n1)
+                .mul_add(k32, n2);
+            let mut vt2 = dt
+                .add(b_b.w.mul(tb2).sub(b_a.w.mul(ta2)))
+                .mul_add(k41, n1)
+                .mul_add(k42, n2);
             if !c.rolling_resistance.all_zero() {
-                let delta_lambda = c.rolling_mass.mul(b_a.w.sub(b_b.w));
-                let lambda = c.rolling_impulse;
-                let max_lambda = c.rolling_resistance.mul(total_normal_impulse);
-                c.rolling_impulse = lambda.add(delta_lambda).sym_clamp(max_lambda);
-                let delta_lambda = c.rolling_impulse.sub(lambda);
-
-                b_a.w = b_a.w.mul_sub(c.inv_i_a, delta_lambda);
-                b_b.w = b_b.w.mul_add(c.inv_i_b, delta_lambda);
+                let relative = b_a
+                    .w
+                    .sub(b_b.w)
+                    .sub(wa1.add(wb1).mul(n1).add(wa2.add(wb2).mul(n2)));
+                let k = c.inv_i_a.add(c.inv_i_b);
+                let delta = FloatW::blend(zero, relative.div(k), k.greater_than(zero));
+                let old = c.rolling_impulse;
+                let limit = c
+                    .rolling_resistance
+                    .mul(c.normal_impulse1.add(c.normal_impulse2));
+                c.rolling_impulse = old.add(delta).sym_clamp(limit);
+                let rolling = c.rolling_impulse.sub(old);
+                vt1 = vt1.mul_add(ua1.add(ub1), rolling);
+                vt2 = vt2.mul_add(c.inv_i_a.mul(ta2).add(c.inv_i_b.mul(tb2)), rolling);
+                angular_a = angular_a.add(rolling);
+                angular_b = angular_b.add(rolling);
             }
-
-            let tangent_x = c.normal.y;
-            let tangent_y = zero.sub(c.normal.x);
-
-            // point 1 friction constraint
-            {
-                let r_a = c.anchor_a1;
-                let r_b = c.anchor_b1;
-
-                let dvx = b_b
-                    .v
-                    .x
-                    .sub(b_b.w.mul(r_b.y))
-                    .sub(b_a.v.x.sub(b_a.w.mul(r_a.y)));
-                let dvy = b_b
-                    .v
-                    .y
-                    .add(b_b.w.mul(r_b.x))
-                    .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
-                let vt = dvx.mul(tangent_x).add(dvy.mul(tangent_y));
-                let vt = vt.sub(c.tangent_speed);
-
-                let neg_impulse = c.tangent_mass1.mul(vt);
-
-                let max_friction = c.friction.mul(c.normal_impulse1);
-                let new_impulse = c.tangent_impulse1.sub(neg_impulse);
-                let new_impulse = zero.sub(max_friction).max(new_impulse.min(max_friction));
-                let impulse = new_impulse.sub(c.tangent_impulse1);
-                c.tangent_impulse1 = new_impulse;
-
-                let px = impulse.mul(tangent_x);
-                let py = impulse.mul(tangent_y);
-
-                b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
-                b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
-                b_a.w = b_a.w.mul_sub(c.inv_i_a, r_a.x.mul(py).sub(r_a.y.mul(px)));
-
-                b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
-                b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
-                b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
-            }
-
-            // point 2 friction constraint
-            {
-                let r_a = c.anchor_a2;
-                let r_b = c.anchor_b2;
-
-                let dvx = b_b
-                    .v
-                    .x
-                    .sub(b_b.w.mul(r_b.y))
-                    .sub(b_a.v.x.sub(b_a.w.mul(r_a.y)));
-                let dvy = b_b
-                    .v
-                    .y
-                    .add(b_b.w.mul(r_b.x))
-                    .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
-                let vt = dvx.mul(tangent_x).add(dvy.mul(tangent_y));
-                let vt = vt.sub(c.tangent_speed);
-
-                let neg_impulse = c.tangent_mass2.mul(vt);
-
-                let max_friction = c.friction.mul(c.normal_impulse2);
-                let new_impulse = c.tangent_impulse2.sub(neg_impulse);
-                let new_impulse = zero.sub(max_friction).max(new_impulse.min(max_friction));
-                let impulse = new_impulse.sub(c.tangent_impulse2);
-                c.tangent_impulse2 = new_impulse;
-
-                let px = impulse.mul(tangent_x);
-                let py = impulse.mul(tangent_y);
-
-                b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
-                b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
-                b_a.w = b_a.w.mul_sub(c.inv_i_a, r_a.x.mul(py).sub(r_a.y.mul(px)));
-
-                b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
-                b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
-                b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
-            }
+            let friction = |n, mass: FloatW, v, old| {
+                let limit = c.friction.mul(n);
+                limit
+                    .neg()
+                    .sub(old)
+                    .max(mass.mul(v).neg().min(limit.sub(old)))
+            };
+            let t1 = friction(c.normal_impulse1, c.tangent_mass1, vt1, c.tangent_impulse1);
+            c.tangent_impulse1 = c.tangent_impulse1.add(t1);
+            let t2 = friction(
+                c.normal_impulse2,
+                c.tangent_mass2,
+                vt2.mul_add(k43, t1),
+                c.tangent_impulse2,
+            );
+            c.tangent_impulse2 = c.tangent_impulse2.add(t2);
+            angular_a = angular_a.add(t1.mul(ta1).add(t2.mul(ta2)));
+            angular_b = angular_b.add(t1.mul(tb1).add(t2.mul(tb2)));
+            let tang = t1.add(t2);
+            px = px.add(tang.mul(tangent.x));
+            py = py.add(tang.mul(tangent.y));
         }
-
-        scatter_bodies(states, &c.index_a, &b_a);
-        scatter_bodies(states, &c.index_b, &b_b);
+        b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
+        b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
+        b_a.w = b_a.w.mul_sub(c.inv_i_a, angular_a);
+        b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
+        b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
+        b_b.w = b_b.w.mul_add(c.inv_i_b, angular_b);
+        states.scatter(&c.index_a, &b_a);
+        states.scatter(&c.index_b, &b_b);
     }
 }
 
 /// (b2ApplyRestitutionTask, per color)
+#[inline(always)]
 pub fn apply_restitution_wide(
     wide: &mut [ContactConstraintWide],
-    states: &mut [BodyState],
+    states: &mut (impl parallel::Velocities + ?Sized),
     context: &StepContext,
 ) {
-    let threshold = FloatW::splat(context.restitution_threshold);
+    let threshold = FloatW::splat(-context.restitution_threshold);
     let zero = FloatW::zero();
-
+    let inv_h = FloatW::splat(context.inv_h);
+    let propagate = context.enable_restitution_propagation;
     for c in wide.iter_mut() {
-        if c.restitution.all_zero() {
-            // No lanes have restitution. Common case.
+        if !propagate && c.restitution.all_zero() {
             continue;
         }
-
-        // lanes with no restitution are masked out below
-        let restitution_mask = c.restitution.equals(zero);
-
-        let mut b_a = gather_bodies(states, &c.index_a);
-        let mut b_b = gather_bodies(states, &c.index_b);
-
-        // point 1 non-penetration constraint
-        {
-            let mask1 = c.relative_velocity1.add(threshold).greater_than(zero);
-            let mask2 = c.total_normal_impulse1.equals(zero);
-            let mask = mask1.or(mask2).or(restitution_mask);
-            let mass = FloatW::blend(c.normal_mass1, zero, mask);
-
-            let r_a = c.anchor_a1;
-            let r_b = c.anchor_b1;
-
+        let mask = c.restitution.greater_than(zero);
+        let mut b_a = gather_bodies(states.read(), &c.index_a);
+        let mut b_b = gather_bodies(states.read(), &c.index_b);
+        let dp = Vec2W {
+            x: b_b.dp.x.sub(b_a.dp.x),
+            y: b_b.dp.y.sub(b_a.dp.y),
+        };
+        for (r_a, r_b, normal_mass, base, relative, normal, total, returned) in [
+            (
+                c.anchor_a1,
+                c.anchor_b1,
+                c.normal_mass1,
+                c.base_separation1,
+                c.relative_velocity1,
+                &mut c.normal_impulse1,
+                &mut c.total_normal_impulse1,
+                &mut c.restitution_impulse1,
+            ),
+            (
+                c.anchor_a2,
+                c.anchor_b2,
+                c.normal_mass2,
+                c.base_separation2,
+                c.relative_velocity2,
+                &mut c.normal_impulse2,
+                &mut c.total_normal_impulse2,
+                &mut c.restitution_impulse2,
+            ),
+        ] {
+            let mass = if propagate {
+                normal_mass
+            } else {
+                FloatW::blend(zero, normal_mass, mask)
+            };
+            let compression = total.sub(*returned);
+            let armed = mask
+                .and(threshold.greater_than(relative))
+                .and(compression.greater_than(zero));
+            let ra = rotate_vector_w(b_a.dq, r_a);
+            let rb = rotate_vector_w(b_b.dq, r_b);
+            let ds = Vec2W {
+                x: dp.x.add(rb.x.sub(ra.x)),
+                y: dp.y.add(rb.y.sub(ra.y)),
+            };
+            let spec = zero.max(dot_w(c.normal, ds).add(base).mul(inv_h));
+            let bias = FloatW::blend(spec, c.restitution.mul(relative), armed);
             let dvx = b_b
                 .v
                 .x
@@ -625,13 +585,14 @@ pub fn apply_restitution_wide(
                 .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
             let vn = dvx.mul(c.normal.x).add(dvy.mul(c.normal.y));
 
-            let neg_impulse = mass.mul(vn.add(c.restitution.mul(c.relative_velocity1)));
-
-            let new_impulse = c.normal_impulse1.sub(neg_impulse).max(zero);
-            let delta_impulse = new_impulse.sub(c.normal_impulse1);
-            c.normal_impulse1 = new_impulse;
-            c.total_normal_impulse1 = c.total_normal_impulse1.add(delta_impulse);
-
+            let impulse = normal.sub(mass.mul(vn.add(bias))).max(zero).sub(*normal);
+            let approach = zero.sub(mass.mul(vn)).max(zero).min(impulse.max(zero));
+            let allowance = c.restitution.mul(compression.add(approach)).sub(*returned);
+            let limit = approach.add(allowance.max(zero));
+            let delta_impulse = FloatW::blend(impulse, impulse.min(limit), armed);
+            *normal = normal.add(delta_impulse);
+            *returned = returned.add(delta_impulse.sub(approach));
+            *total = total.add(delta_impulse);
             let px = delta_impulse.mul(c.normal.x);
             let py = delta_impulse.mul(c.normal.y);
 
@@ -644,55 +605,15 @@ pub fn apply_restitution_wide(
             b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
         }
 
-        // point 2 non-penetration constraint
-        {
-            let mask1 = c.relative_velocity2.add(threshold).greater_than(zero);
-            let mask2 = c.total_normal_impulse2.equals(zero);
-            let mask = mask1.or(mask2).or(restitution_mask);
-            let mass = FloatW::blend(c.normal_mass2, zero, mask);
-
-            let r_a = c.anchor_a2;
-            let r_b = c.anchor_b2;
-
-            let dvx = b_b
-                .v
-                .x
-                .sub(b_b.w.mul(r_b.y))
-                .sub(b_a.v.x.sub(b_a.w.mul(r_a.y)));
-            let dvy = b_b
-                .v
-                .y
-                .add(b_b.w.mul(r_b.x))
-                .sub(b_a.v.y.add(b_a.w.mul(r_a.x)));
-            let vn = dvx.mul(c.normal.x).add(dvy.mul(c.normal.y));
-
-            let neg_impulse = mass.mul(vn.add(c.restitution.mul(c.relative_velocity2)));
-
-            let new_impulse = c.normal_impulse2.sub(neg_impulse).max(zero);
-            let delta_impulse = new_impulse.sub(c.normal_impulse2);
-            c.normal_impulse2 = new_impulse;
-            c.total_normal_impulse2 = c.total_normal_impulse2.add(delta_impulse);
-
-            let px = delta_impulse.mul(c.normal.x);
-            let py = delta_impulse.mul(c.normal.y);
-
-            b_a.v.x = b_a.v.x.mul_sub(c.inv_mass_a, px);
-            b_a.v.y = b_a.v.y.mul_sub(c.inv_mass_a, py);
-            b_a.w = b_a.w.mul_sub(c.inv_i_a, r_a.x.mul(py).sub(r_a.y.mul(px)));
-
-            b_b.v.x = b_b.v.x.mul_add(c.inv_mass_b, px);
-            b_b.v.y = b_b.v.y.mul_add(c.inv_mass_b, py);
-            b_b.w = b_b.w.mul_add(c.inv_i_b, r_b.x.mul(py).sub(r_b.y.mul(px)));
-        }
-
-        scatter_bodies(states, &c.index_a, &b_a);
-        scatter_bodies(states, &c.index_b, &b_b);
+        states.scatter(&c.index_a, &b_a);
+        states.scatter(&c.index_b, &b_b);
     }
 }
 
 /// Write the accumulated impulses back to the color's contact manifolds. Hit
 /// events are flagged by the caller from the updated manifolds, matching the
 /// serial store path. (b2StoreImpulsesTask, write-back portion)
+#[inline(always)]
 pub fn store_impulses_wide(wide: &[ContactConstraintWide], contacts: &mut [ContactSim]) {
     for (i, contact) in contacts.iter_mut().enumerate() {
         let block = i / SIMD_WIDTH;

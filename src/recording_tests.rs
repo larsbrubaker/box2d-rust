@@ -369,6 +369,7 @@ fn recording_test() {
         Vec2 { x: 8.0, y: 4.0 },
     ];
     chain_def.is_loop = false;
+    chain_def.split_ghost_vertices();
     let chain_id = create_chain(&mut world, chain_body_id, &chain_def);
     assert!(chain_is_valid(&world, chain_id));
 

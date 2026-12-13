@@ -8,7 +8,7 @@ use crate::interact::collect_world_draw;
 use crate::sim::SimWorld;
 use box2d_rust::body::{get_body_full_id, get_body_transform};
 use box2d_rust::math_functions as m;
-use inspect::{detail_text, draw_selection, outline_json, pick_at, Selection, SEL_NONE, SEL_QUERY};
+use inspect::{detail_text, draw_selection, outline_json, pick_at, Selection, SEL_NONE};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -43,6 +43,21 @@ pub struct SimPlayer {
     draw_lines: Vec<f32>,
     draw_points: Vec<f32>,
     draw_text: String,
+}
+
+impl SimPlayer {
+    pub fn set_workers(&mut self, count: i32) {
+        box2d_rust::world::world_set_worker_count(self.player.world_mut(), count);
+    }
+    pub fn workers(&self) -> i32 {
+        self.player.world().worker_count
+    }
+    pub fn recording_bytes(&self) -> &[u8] {
+        self.player.recording_bytes()
+    }
+    pub fn metadata(&self) -> box2d_rust::recording::RecPlayerInfo {
+        self.player.info()
+    }
 }
 
 #[wasm_bindgen]
@@ -102,7 +117,7 @@ impl SimPlayer {
     /// (b2RecPlayer_SetKeyframePolicy) Clears the ring — call restart or
     /// pre-generate afterward.
     pub fn set_keyframe_policy(&mut self, budget_mb: i32, min_interval: i32) {
-        let bytes = (budget_mb.max(1) as usize) * 1024 * 1024;
+        let bytes = (budget_mb.max(1) as usize).saturating_mul(1024 * 1024);
         self.player.set_keyframe_policy(bytes, min_interval.max(1));
     }
 
@@ -207,9 +222,7 @@ impl SimPlayer {
             self.player.world_mut(),
             [lower_x, lower_y, upper_x, upper_y],
         );
-        if self.sel.kind == SEL_QUERY {
-            draw_selection(&self.player, &self.sel, &mut collected);
-        } else if self.sel.kind != SEL_NONE {
+        if self.sel.kind != SEL_NONE {
             draw_selection(&self.player, &self.sel, &mut collected);
         }
         let text = collected.text_json();

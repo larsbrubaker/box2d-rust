@@ -453,11 +453,7 @@ pub fn body_set_mass_data(world: &mut World, body_id: BodyId, mass_data: MassDat
     } else {
         0.0
     };
-    body_sim.inv_inertia = if mass_data.rotational_inertia > 0.0 {
-        1.0 / mass_data.rotational_inertia
-    } else {
-        0.0
-    };
+    body_sim.inv_inertia = world.bodies[body_index as usize].inverse_inertia();
 }
 
 /// (b2Body_GetMassData)
@@ -611,4 +607,23 @@ pub fn body_set_name(world: &mut World, body_id: BodyId, name: &str) {
 pub fn body_get_name(world: &World, body_id: BodyId) -> &str {
     let body_index = get_body_full_id(world, body_id);
     &world.bodies[body_index as usize].name
+}
+
+pub use body_apply_mass_from_shapes as body_update_mass_from_shapes;
+pub use body_compute_aabb as body_compute_bounds;
+
+fn extent_sim(world: &World, id: BodyId) -> &BodySim {
+    let index = get_body_full_id(world, id);
+    let (set, local) = super::body_sim_location(world, index);
+    &world.solver_sets[set as usize].body_sims[local as usize]
+}
+pub fn body_get_min_extent(world: &World, id: BodyId) -> f32 {
+    extent_sim(world, id).min_extent
+}
+pub fn body_get_max_extent(world: &World, id: BodyId) -> f32 {
+    extent_sim(world, id).max_extent
+}
+pub fn body_get_max_extent_from_origin(world: &World, id: BodyId) -> f32 {
+    let sim = extent_sim(world, id);
+    sim.max_extent + crate::math_functions::length(sim.local_center)
 }

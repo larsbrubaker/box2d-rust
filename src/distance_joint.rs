@@ -165,11 +165,11 @@ pub fn distance_joint_set_spring_force_range(
             upper_force,
         )
     });
-    debug_assert!(lower_force <= upper_force);
+    debug_assert!(lower_force.is_finite() && upper_force.is_finite());
     let base = get_joint_sim_check_type(world, joint_id, JointType::Distance);
     let joint = base.distance_mut();
-    joint.lower_spring_force = lower_force;
-    joint.upper_spring_force = upper_force;
+    joint.lower_spring_force = lower_force.min(upper_force);
+    joint.upper_spring_force = lower_force.max(upper_force);
 }
 
 /// (b2DistanceJoint_GetSpringForceRange — C returns through out-pointers)
@@ -405,6 +405,20 @@ pub fn prepare_distance_joint(world: &World, base: &mut JointSim, context: &Step
         joint.lower_impulse = 0.0;
         joint.upper_impulse = 0.0;
         joint.motor_impulse = 0.0;
+    } else {
+        // Discard impulses for rows that went inactive since the last step.
+        let soft =
+            joint.enable_spring && (joint.min_length < joint.max_length || !joint.enable_limit);
+        if soft && joint.hertz <= 0. {
+            joint.impulse = 0.;
+        }
+        if !soft || !joint.enable_limit {
+            joint.lower_impulse = 0.;
+            joint.upper_impulse = 0.;
+        }
+        if !soft || !joint.enable_motor {
+            joint.motor_impulse = 0.;
+        }
     }
 }
 
@@ -719,3 +733,23 @@ pub fn draw_distance_joint(
         draw.draw_point(p_rest, 4.0, HexColor::BLUE);
     }
 }
+
+/// Axial force applied by the spring, excluding motor and limit forces.
+pub fn distance_joint_get_spring_force(world: &World, joint_id: JointId) -> f32 {
+    let joint = get_joint_sim_check_type_ref(world, joint_id, JointType::Distance).distance();
+    if joint.enable_spring {
+        joint.impulse * world.inv_h
+    } else {
+        0.
+    }
+}
+
+// Keep the previous public spellings available to existing callers.
+pub use distance_joint_get_length as distance_joint_get_rest_length;
+pub use distance_joint_get_max_length as distance_joint_get_upper_limit;
+pub use distance_joint_get_min_length as distance_joint_get_lower_limit;
+pub use distance_joint_get_motor_force as distance_joint_get_current_motor_force;
+pub use distance_joint_get_motor_speed as distance_joint_get_target_motor_speed;
+pub use distance_joint_set_length as distance_joint_set_rest_length;
+pub use distance_joint_set_length_range as distance_joint_set_limits;
+pub use distance_joint_set_motor_speed as distance_joint_set_target_motor_speed;

@@ -5,11 +5,9 @@
 // Porting decisions:
 // - b2RecBuffer becomes a plain Vec<u8>; the C countOnly sizing mode is an
 //   allocation optimization with no wire effect and is not ported.
-// - The recording mutex is dropped: the port is serial, so query records
-//   can never interleave.
-// - The C X-macro codegen over recording_ops.inl becomes explicit Rust in
-//   write.rs (writers) and the replay dispatcher (later slice); opcodes and
-//   field order are kept byte-identical.
+// - The owner commits records in order after joining worker tasks.
+// - Rust opcodes and fixed-width fields are versioned with the Rust
+//   snapshot schema. The C player uses a different native seed image.
 //
 // SPDX-FileCopyrightText: 2026 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -54,7 +52,7 @@ pub const REC_MAGIC: u32 = 0x43523242;
 /// op stream layout changes that keep the 32 byte header shape.
 /// (B2_REC_VERSION_MAJOR/MINOR)
 pub const REC_VERSION_MAJOR: u16 = 3;
-pub const REC_VERSION_MINOR: u16 = 3;
+pub const REC_VERSION_MINOR: u16 = 4;
 
 /// Mix a world position at full width, or the determinism gates would
 /// validate only to float precision and pass vacuously far from the origin.
@@ -87,7 +85,7 @@ pub struct RecHeader {
     pub version_minor: u16,
     /// The world length scale
     pub length_scale: f32,
-    /// sizeof(void*) in C, gates POD-def memcpy; always 8 here
+    /// Producer pointer size for diagnostics. Fields use fixed wire widths.
     pub pointer_width: u8,
     /// 0 on all supported targets
     pub big_endian: u8,
@@ -151,7 +149,7 @@ impl RecHeader {
 
 /// User-owned recording buffer. The world appends into it while recording;
 /// the user saves and destroys it. (b2Recording — the mutex is dropped in
-/// the serial port)
+/// the recording owner)
 #[derive(Debug, Default)]
 pub struct Recording {
     pub buffer: Vec<u8>,
@@ -197,7 +195,7 @@ impl Recording {
     }
 
     /// Append a completed record (opcode + u24 size + payload) in one shot.
-    /// (b2RecCommitRecord — lock-free in the serial port)
+    /// (b2RecCommitRecord — lock-free in the recording owner)
     pub fn commit_record(&mut self, opcode: u8, payload: &[u8]) {
         debug_assert!(payload.len() < (1 << 24));
         rec_w_u8(&mut self.buffer, opcode);

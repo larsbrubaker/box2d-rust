@@ -228,8 +228,19 @@ pub fn joint_get_linear_separation(world: &World, joint_id: JointId) -> f32 {
             abs_float(length_ - distance_joint.length)
         }
 
-        JointPayload::Motor(_) => 0.0,
+        JointPayload::Mover(_) | JointPayload::Pogo(_) | JointPayload::Motor(_) => 0.0,
 
+        JointPayload::MotionLock(j) => {
+            use crate::math_functions::{inv_rotate_vector, mul_rot};
+            let mut delta = inv_rotate_vector(mul_rot(xf_a.q, base.local_frame_a.q), dp);
+            if !j.lock_linear[0] {
+                delta.x = 0.;
+            }
+            if !j.lock_linear[1] {
+                delta.y = 0.;
+            }
+            length(delta)
+        }
         JointPayload::Filter => 0.0,
 
         JointPayload::Prismatic(prismatic_joint) => {
@@ -301,9 +312,9 @@ pub fn joint_get_angular_separation(world: &World, joint_id: JointId) -> f32 {
     match &base.payload {
         JointPayload::Distance(_) => 0.0,
 
-        JointPayload::Motor(_) => 0.0,
+        JointPayload::Mover(_) | JointPayload::Pogo(_) | JointPayload::Motor(_) => 0.0,
 
-        JointPayload::Filter => 0.0,
+        JointPayload::Filter | JointPayload::MotionLock(_) => 0.0,
 
         JointPayload::Prismatic(_) => relative_angle_,
 

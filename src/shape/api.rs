@@ -671,3 +671,6 @@ pub fn shape_get_closest_point(world: &World, shape_id: ShapeId, target: Pos) ->
 
     transform_world_point(transform, output.point_a)
 }
+
+pub use shape_get_aabb as shape_get_bounds;
+pub use shape_ray_cast as shape_cast_ray;

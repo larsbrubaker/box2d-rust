@@ -1,6 +1,6 @@
 // Body integration and finalization from solver.c: b2IntegrateVelocitiesTask,
-// b2IntegratePositionsTask, and b2FinalizeBodiesTask run as serial loops over
-// the whole awake body range (one worker, one block).
+// b2IntegratePositionsTask, and b2FinalizeBodiesTask. Large awake
+// ranges use scoped workers for integration. Finalization runs inline.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -30,38 +30,40 @@ pub(super) fn integrate_velocities(world: &mut World, context: &StepContext) {
     let sims = &set.body_sims;
     let states = &mut set.body_states;
 
-    for (state, sim) in states.iter_mut().zip(sims.iter()) {
-        let v = state.linear_velocity;
-        let w = state.angular_velocity;
+    world.task_count += integrate_chunks(states, world.worker_count, |offset, states| {
+        for (state, sim) in states.iter_mut().zip(&sims[offset..]) {
+            let v = state.linear_velocity;
+            let w = state.angular_velocity;
 
-        // Apply forces, torque, gravity, and damping
-        // Apply damping.
-        // Differential equation: dv/dt + c * v = 0
-        // Solution: v(t) = v0 * exp(-c * t)
-        // Time step: v(t + dt) = v0 * exp(-c * (t + dt)) = v0 * exp(-c * t) * exp(-c * dt) = v(t) * exp(-c * dt)
-        // v2 = exp(-c * dt) * v1
-        // Pade approximation:
-        // v2 = v1 * 1 / (1 + c * dt)
-        let linear_damping = 1.0 / (1.0 + h * sim.linear_damping);
-        let angular_damping = 1.0 / (1.0 + h * sim.angular_damping);
+            // Apply forces, torque, gravity, and damping
+            // Apply damping.
+            // Differential equation: dv/dt + c * v = 0
+            // Solution: v(t) = v0 * exp(-c * t)
+            // Time step: v(t + dt) = v0 * exp(-c * (t + dt)) = v0 * exp(-c * t) * exp(-c * dt) = v(t) * exp(-c * dt)
+            // v2 = exp(-c * dt) * v1
+            // Pade approximation:
+            // v2 = v1 * 1 / (1 + c * dt)
+            let linear_damping = 1.0 / (1.0 + h * sim.linear_damping);
+            let angular_damping = 1.0 / (1.0 + h * sim.angular_damping);
 
-        // Gravity scale will be zero for kinematic bodies
-        let gravity_scale = if sim.inv_mass > 0.0 {
-            sim.gravity_scale
-        } else {
-            0.0
-        };
+            // Gravity scale will be zero for kinematic bodies
+            let gravity_scale = if sim.inv_mass > 0.0 {
+                sim.gravity_scale
+            } else {
+                0.0
+            };
 
-        // lvd = h * im * f + h * g
-        let linear_velocity_delta = add(
-            mul_sv(h * sim.inv_mass, sim.force),
-            mul_sv(h * gravity_scale, gravity),
-        );
-        let angular_velocity_delta = h * sim.inv_inertia * sim.torque;
+            // lvd = h * im * f + h * g
+            let linear_velocity_delta = add(
+                mul_sv(h * sim.inv_mass, sim.force),
+                mul_sv(h * gravity_scale, gravity),
+            );
+            let angular_velocity_delta = h * sim.inv_inertia * sim.torque;
 
-        state.linear_velocity = mul_add(linear_velocity_delta, linear_damping, v);
-        state.angular_velocity = angular_velocity_delta + angular_damping * w;
-    }
+            state.linear_velocity = mul_add(linear_velocity_delta, linear_damping, v);
+            state.angular_velocity = angular_velocity_delta + angular_damping * w;
+        }
+    });
 }
 
 /// (b2IntegratePositionsTask)
@@ -74,40 +76,45 @@ pub(super) fn integrate_positions(world: &mut World, context: &StepContext) {
 
     let states = &mut world.solver_sets[AWAKE_SET as usize].body_states;
 
-    for state in states.iter_mut() {
-        let mut v = state.linear_velocity;
-        let mut w = state.angular_velocity;
+    world.task_count += integrate_chunks(states, world.worker_count, |_, states| {
+        for state in states.iter_mut() {
+            let mut v = state.linear_velocity;
+            let mut w = state.angular_velocity;
 
-        // Motion locks - these can be viewed as a constraint that comes last
-        if state.flags & body_flags::LOCK_LINEAR_X != 0 {
-            v.x = 0.0;
-        }
-        if state.flags & body_flags::LOCK_LINEAR_Y != 0 {
-            v.y = 0.0;
-        }
-        if state.flags & body_flags::LOCK_ANGULAR_Z != 0 {
-            w = 0.0;
-        }
+            // Motion locks - these can be viewed as a constraint that comes last
+            if state.flags & body_flags::LOCK_LINEAR_X != 0 {
+                v.x = 0.0;
+            }
+            if state.flags & body_flags::LOCK_LINEAR_Y != 0 {
+                v.y = 0.0;
+            }
+            if state.flags & body_flags::LOCK_ANGULAR_Z != 0 {
+                w = 0.0;
+            }
 
-        // Clamp to max linear speed
-        if dot(v, v) > max_linear_speed_squared {
-            let ratio = max_linear_speed / length(v);
-            v = mul_sv(ratio, v);
-            state.flags |= body_flags::IS_SPEED_CAPPED;
-        }
+            // Clamp to max linear speed
+            if dot(v, v) > max_linear_speed_squared {
+                let ratio = max_linear_speed / length(v);
+                v = mul_sv(ratio, v);
+                state.flags |= body_flags::IS_SPEED_CAPPED;
+            }
 
-        // Clamp to max angular speed
-        if w * w > max_angular_speed_squared && state.flags & body_flags::ALLOW_FAST_ROTATION == 0 {
-            let ratio = max_angular_speed / abs_float(w);
-            w *= ratio;
-            state.flags |= body_flags::IS_SPEED_CAPPED;
-        }
+            // Clamp to max angular speed
+            if w * w > max_angular_speed_squared
+                && state.flags & body_flags::ALLOW_FAST_ROTATION == 0
+            {
+                let ratio = max_angular_speed / abs_float(w);
+                w *= ratio;
+                state.flags |= body_flags::IS_SPEED_CAPPED;
+            }
 
-        state.linear_velocity = v;
-        state.angular_velocity = w;
-        state.delta_position = mul_add(state.delta_position, h, state.linear_velocity);
-        state.delta_rotation = integrate_rotation(state.delta_rotation, h * state.angular_velocity);
-    }
+            state.linear_velocity = v;
+            state.angular_velocity = w;
+            state.delta_position = mul_add(state.delta_position, h, state.linear_velocity);
+            state.delta_rotation =
+                integrate_rotation(state.delta_rotation, h * state.angular_velocity);
+        }
+    });
 }
 
 /// (b2FinalizeBodiesTask — serial over the whole awake range on worker 0.
@@ -235,7 +242,7 @@ pub(super) fn finalize_bodies(
                 } else {
                     // solve_continuous mutates the stored sim, so store first
                     world.solver_sets[AWAKE_SET as usize].body_sims[sim_index] = sim;
-                    solve_continuous(world, sim_index as i32);
+                    solve_continuous(world, sim_index as i32, time_step);
                 }
             } else {
                 // Body is safe to advance
@@ -328,4 +335,28 @@ pub(super) fn finalize_bodies(
             shape_id = world.shapes[shape_id as usize].next_shape_id;
         }
     }
+}
+
+/// The caller handles the first chunk. Each worker owns an exclusive slice
+/// of states and reads the corresponding body sims through a shared borrow.
+fn integrate_chunks<T: Send>(
+    states: &mut [T],
+    workers: i32,
+    integrate: impl Fn(usize, &mut [T]) + Sync,
+) -> i32 {
+    let count = (workers as usize).min(states.len().div_ceil(4096));
+    if count < 2 {
+        integrate(0, states);
+        return 0;
+    }
+    let size = states.len().div_ceil(count);
+    let (first, rest) = states.split_at_mut(size);
+    std::thread::scope(|scope| {
+        let integrate = &integrate;
+        for (i, chunk) in rest.chunks_mut(size).enumerate() {
+            scope.spawn(move || integrate((i + 1) * size, chunk));
+        }
+        integrate(0, first);
+    });
+    count as i32
 }

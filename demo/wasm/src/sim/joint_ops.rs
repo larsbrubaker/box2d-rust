@@ -55,7 +55,7 @@ use box2d_rust::wheel_joint::{
 use wasm_bindgen::prelude::*;
 
 fn joint_alive(sim: &SimWorld, index: usize) -> bool {
-    index < sim.joints.len() && !sim.joints[index].is_null()
+    index < sim.joints.len() && box2d_rust::joint::joint_is_valid(&sim.world, sim.joints[index])
 }
 
 #[wasm_bindgen]
@@ -721,5 +721,26 @@ impl SimWorld {
         let p =
             box2d_rust::math_functions::transform_world_point(xf, to_pos(Vec2 { x: lx, y: ly }));
         vec![p.x, p.y]
+    }
+}
+
+impl SimWorld {
+    pub fn revolute_set_max_spring_torque(&mut self, index: usize, torque: f32) {
+        if joint_alive(self, index) {
+            box2d_rust::revolute_joint::revolute_joint_set_max_spring_torque(
+                &mut self.world,
+                self.joints[index],
+                torque,
+            );
+        }
+    }
+    pub fn prismatic_get_current_speed(&self, index: usize) -> f32 {
+        if !joint_alive(self, index) {
+            return 0.;
+        }
+        box2d_rust::prismatic_joint::prismatic_joint_get_current_speed(
+            &self.world,
+            self.joints[index],
+        )
     }
 }

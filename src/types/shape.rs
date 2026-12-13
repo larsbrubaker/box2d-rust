@@ -166,10 +166,13 @@ impl Default for ShapeDef {
 pub struct ChainDef {
     /// Application specific shape data.
     pub user_data: u64,
-    /// An array of at least 4 points.
+    /// Adjacent vertices outside the solid span, required for open chains.
+    pub ghost1: Vec2,
+    pub ghost2: Vec2,
+    /// At least two vertices, or three for a loop.
     pub points: Vec<Vec2>,
     /// Surface materials. Must have length 1 (one material for all segments) or
-    /// `points.len()` (a unique material per segment).
+    /// one per solid segment.
     pub materials: Vec<SurfaceMaterial>,
     /// Contact filtering data.
     pub filter: Filter,
@@ -185,11 +188,34 @@ pub struct ChainDef {
 pub fn default_chain_def() -> ChainDef {
     ChainDef {
         user_data: 0,
+        ghost1: Vec2 {
+            x: f32::INFINITY,
+            y: f32::INFINITY,
+        },
+        ghost2: Vec2 {
+            x: f32::INFINITY,
+            y: f32::INFINITY,
+        },
         points: Vec::new(),
         materials: vec![default_surface_material()],
         filter: default_filter(),
         is_loop: false,
         enable_sensor_events: false,
         internal_value: SECRET_COOKIE,
+    }
+}
+
+impl ChainDef {
+    /// Import an older open polyline with the two ghost vertices embedded
+    /// at either end. Closed loops already use the current representation.
+    pub fn split_ghost_vertices(&mut self) {
+        if self.is_loop || self.points.len() < 4 {
+            return;
+        }
+        if self.materials.len() == self.points.len() {
+            self.materials = self.materials[1..self.points.len() - 2].to_vec();
+        }
+        self.ghost2 = self.points.pop().unwrap();
+        self.ghost1 = self.points.remove(0);
     }
 }

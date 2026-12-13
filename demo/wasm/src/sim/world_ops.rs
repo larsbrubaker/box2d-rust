@@ -65,3 +65,24 @@ impl SimWorld {
         world_get_profile(&self.world).step
     }
 }
+
+impl SimWorld {
+    pub fn restitution_settings(&mut self, iterations: i32, propagate: bool) {
+        box2d_rust::world::world_set_restitution_iterations(&mut self.world, iterations);
+        box2d_rust::world::world_enable_restitution_propagation(&mut self.world, propagate);
+    }
+    /// Attach a square whose negative filter group excludes its peers.
+    pub fn attach_isolated_square(&mut self, index: usize, friction: f32, restitution: f32) {
+        let mut def = box2d_rust::types::default_shape_def();
+        def.material.friction = friction;
+        def.material.restitution = restitution;
+        def.filter.group_index = -1;
+        let b = self.body_id_at(index);
+        box2d_rust::shape::create_polygon_shape(
+            &mut self.world,
+            b,
+            &def,
+            &box2d_rust::geometry::make_box(0.5, 0.5),
+        );
+    }
+}

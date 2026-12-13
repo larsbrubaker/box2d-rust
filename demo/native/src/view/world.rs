@@ -1,0 +1,173 @@
+use super::*;
+impl Studio {
+    pub(super) fn draw_world(&mut self, c: &mut dyn DrawCtx, r: Rect, p: &Palette) {
+        let scale = self.scale();
+        let camera = self.camera;
+        let cx = r.x + r.width / 2.;
+        let cy = r.y + r.height / 2.;
+        let xy = |x: f32, y: f32| {
+            [
+                cx + (x as f64 - camera[0]) * scale,
+                cy + (y as f64 - camera[1]) * scale,
+            ]
+        };
+        if let Some(t) = &self.sample.tree {
+            draw_tree(c, r, p, t, xy);
+            return;
+        }
+        if self.name() == "Buoyancy" {
+            panel(
+                c,
+                Rect::new(
+                    r.x,
+                    r.y,
+                    r.width,
+                    (xy(0., self.sample.water[0])[1] - r.y).clamp(0., r.height),
+                ),
+                0.,
+                if self.effective == Some(Theme::Dark) {
+                    0x143751
+                } else {
+                    0xb0def8
+                },
+            );
+        }
+        if self.grid {
+            let spacing = scale * 2f64.powf((42. / scale).log2().ceil());
+            let mut x = r.x + (cx - r.x - camera[0] * scale).rem_euclid(spacing);
+            while x < r.x + r.width {
+                line(c, [x, r.y], [x, r.y + r.height], 1., p.grid);
+                x += spacing;
+            }
+            let mut y = r.y + (cy - r.y - camera[1] * scale).rem_euclid(spacing);
+            while y < r.y + r.height {
+                line(c, [r.x, y], [r.x + r.width, y], 1., p.grid);
+                y += spacing;
+            }
+        }
+        let [x, y] = self.world(Point { x: r.x, y: r.y });
+        let [u, v] = self.world(Point {
+            x: r.x + r.width,
+            y: r.y + r.height,
+        });
+
+        if let Some(q) = &mut self.sample.query {
+            let mut d = q.diagram();
+            self.sample.info = std::mem::take(&mut d.info);
+            diagram::render(c, p, &d, scale, xy);
+            return;
+        }
+        box2d_wasm::set_debug_flags(
+            (if self.sample.dynamic.is_some() { 1 } else { 5 })
+                | if self.contacts {
+                    (1 << 9) | (1 << 10)
+                } else {
+                    0
+                },
+        );
+        macro_rules! collect {
+            ($s:expr) => {{
+                let s = $s;
+                s.collect_draw(x as f32, y as f32, u as f32, v as f32);
+                (
+                    s.draw_polygons(),
+                    s.draw_circles(),
+                    s.draw_capsules(),
+                    s.draw_lines(),
+                    s.draw_points(),
+                )
+            }};
+        }
+        let (polys, circles, capsules, lines, points) = if let Some(r) = &mut self.sample.replay {
+            collect!(r)
+        } else {
+            collect!(&mut self.sample.sim)
+        };
+        let fill = |color: f32| match color as u32 {
+            0xffc0cb => 0xff9462,
+            0x98fb98 => 0x60c6ac,
+            0x808080 => 0x89a8dd,
+            0xfa8072 => 0xf45952,
+            n => n,
+        };
+
+        let mut data = &polys[..];
+        while !data.is_empty() {
+            let n = data[0] as usize * 2;
+            let vertices = &data[1..1 + n];
+            c.set_fill_color(rgb(fill(data[n + 1])));
+            c.set_stroke_color(rgb(p.edge));
+            c.set_line_width(1.35);
+            c.begin_path();
+            for (i, v) in vertices.as_chunks::<2>().0.iter().enumerate() {
+                let [x, y] = xy(v[0], v[1]);
+                if i == 0 {
+                    c.move_to(x, y)
+                } else {
+                    c.line_to(x, y)
+                }
+            }
+            c.close_path();
+            c.fill_and_stroke();
+            data = &data[n + 2..];
+        }
+        for v in circles.as_chunks::<5>().0 {
+            let a = xy(v[0], v[1]);
+            let rad = v[2] as f64 * scale;
+            dot(c, a, rad + 1., p.edge);
+            dot(c, a, rad, fill(v[4]));
+            line(
+                c,
+                a,
+                xy(v[0] + v[2] * v[3].cos(), v[1] + v[2] * v[3].sin()),
+                1.2,
+                p.edge,
+            );
+        }
+        let mut capsule = |a, b, r: f64, col| {
+            for (radius, color) in [(r + 1., p.edge), (r, col)] {
+                line(c, a, b, radius * 2., color);
+                dot(c, a, radius, color);
+                dot(c, b, radius, color);
+            }
+        };
+        for v in capsules.as_chunks::<6>().0 {
+            capsule(
+                xy(v[0], v[1]),
+                xy(v[2], v[3]),
+                v[4] as f64 * scale,
+                fill(v[5]),
+            );
+        }
+        if let Some([x, y]) = self.sample.mover {
+            capsule(xy(x, y - 0.5), xy(x, y + 0.5), 0.3 * scale, 0xff8750);
+        }
+        for v in lines.as_chunks::<5>().0 {
+            line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.7, p.edge);
+        }
+        for v in points.as_chunks::<4>().0 {
+            dot(c, xy(v[0], v[1]), 3., 0xe13964);
+        }
+        for v in &self.sample.lines {
+            line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.6, p.accent);
+        }
+        if let Some(q) = &self.sample.world_query {
+            self.sample.info.clone_from(&q.diagram.info);
+            diagram::render(c, p, &q.diagram, scale, xy);
+        }
+        if self.name() == "Convex Hull" {
+            for (i, v) in self.sample.points.iter().enumerate() {
+                dot(c, xy(v[0], v[1]), 3., p.accent);
+                let [x, y] = xy(v[0] + 0.1, v[1] + 0.1);
+                text(c, x, y, 12., p.text, &i.to_string());
+            }
+            for v in &self.sample.lines {
+                dot(c, xy(v[0], v[1]), 3.5, 0x13986d);
+            }
+        } else {
+            for v in &self.sample.points {
+                dot(c, xy(v[0], v[1]), 4., 0xe13964);
+            }
+        }
+    }
+}

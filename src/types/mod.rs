@@ -10,10 +10,7 @@
 // - C `void* userData` becomes `u64` (Box2D only stores and returns it, never
 //   dereferences it; this matches the dynamic tree's user_data and stays safe).
 // - Optional mixing callbacks become `Option<fn(...)>`.
-// - The multithreading task-system fields (b2EnqueueTaskCallback,
-//   b2FinishTaskCallback, userTaskContext) are deferred to the scheduler phase;
-//   the port runs single-threaded, which preserves determinism. `worker_count`
-//   is kept.
+// - Native worker tasks use Rust scoped threads and the requested worker count.
 // - `internalValue` (the B2_SECRET_COOKIE validity cookie) is kept as
 //   `internal_value` for fidelity with the world-creation validation.
 //
@@ -30,11 +27,13 @@ mod world;
 
 pub use body::{default_body_def, BodyDef, BodyType, MotionLocks, BODY_TYPE_COUNT};
 pub use joint::{
-    default_distance_joint_def, default_filter_joint_def, default_motor_joint_def,
-    default_prismatic_joint_def, default_revolute_joint_def, default_weld_joint_def,
-    default_wheel_joint_def, DistanceJointDef, FilterJointDef, JointDef, MotorJointDef,
-    PrismaticJointDef, RevoluteJointDef, WeldJointDef, WheelJointDef,
+    default_distance_joint_def, default_filter_joint_def, default_motion_lock_joint_def,
+    default_motor_joint_def, default_prismatic_joint_def, default_revolute_joint_def,
+    default_weld_joint_def, default_wheel_joint_def, DistanceJointDef, FilterJointDef, JointDef,
+    MotionLockJointDef, MotorJointDef, PrismaticJointDef, RevoluteJointDef, WeldJointDef,
+    WheelJointDef,
 };
+pub use joint::{default_mover_joint_def, default_pogo_joint_def, MoverJointDef, PogoJointDef};
 pub use shape::{
     default_chain_def, default_filter, default_query_filter, default_shape_def,
     default_surface_material, ChainDef, Filter, QueryFilter, ShapeDef, SurfaceMaterial,

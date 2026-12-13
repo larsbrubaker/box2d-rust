@@ -70,6 +70,7 @@ pub mod contact_flags {
     pub const SIM_ENABLE_PRE_SOLVE_EVENTS: u32 = 0x00200000;
     /// This contact has a cached relative transform
     pub const SIM_RELATIVE_TRANSFORM_VALID: u32 = 0x00400000;
+    pub const SIM_HAD_TIME_OF_IMPACT: u32 = 0x00800000;
 }
 
 /// A contact edge is used to connect bodies and contacts together in a contact

@@ -23,12 +23,11 @@ your platform theme and the Light and Dark buttons override it.
 ## Port status
 
 The reference submodule tracks [1b7aa84](https://github.com/erincatto/box2d/commit/1b7aa84014e40caeb90cd80523d08f1473a2ebbc).
-The Rust engine builds on the earlier 56edae7 port. It includes tunable CCD,
-fast-body contact recycling exclusion, the polygon separation early exit and
-a fix for re-enabling joints between non-dynamic bodies. It also includes
-polygon-to-chain boundary extraction and buoyancy with viscous drag. Falling Hinges uses the
-single and double precision oracles from upstream 617d32a. Adding the CCD safety
-factor changes the snapshot and recording formats. Older images require the older build.
+Falling Hinges matches the reference sleep step and transform hash in single
+precision (299, `0x465F3DF4`) and double precision (337, `0x7FCA93B8`).
+This revision uses Rust snapshot version 3 and recording version 3.4.
+Studio exchanges fixed-width recordings between native and WASM builds
+using the same schema and precision. Earlier images require their original build.
 
 Full parity with 1b7aa84 remains in progress. See [Studio coverage](demo/native/README.md)
 for the remaining engine and sample differences.
@@ -39,18 +38,21 @@ for the remaining engine and sample differences.
 | Collision: aabb, distance (GJK/TOI), hull, geometry, manifold, dynamic_tree | ✅ | ✅ (test_collision/distance/shape/dynamic_tree.c) |
 | Broad phase: proxy ops, move buffer, pair update → contact creation | ✅ | ✅ |
 | Dynamics: body/shape/contact lifecycles, constraint graph, solver sets, islands | ✅ | ✅ |
-| Joints: distance, motor, filter, prismatic, revolute, weld, wheel | ✅ | ✅ |
-| Solver: contact solver + serial step pipeline, sensors, sleeping, continuous | ✅ | ✅ (test_world.c) |
+| Joints: distance, motor, filter, prismatic, revolute, weld, wheel, motion lock, mover, pogo | ✅ | ✅ |
+| Solver: coupled normal impulses, deferred restitution, staged stepping, sensors, sleeping, continuous | ✅ | ✅ (test_world.c) |
 | World API: queries, casts, character movers, explosions, all setters | ✅ | ✅ |
 | Determinism: hand-rolled trig, bit-exact FallingHinges vs the C build | ✅ | ✅ (test_determinism.c) |
 | Snapshots: `world_snapshot` / `world_restore`, deep state hash | ✅ | ✅ (test_snapshot.c) |
-| Recording: full op-stream record/replay of every API mutation and query | ✅ | ✅ (test_recording.c) |
+| Recording: Rust operation stream with seed snapshot and state hashes | ✅ | ✅ (test_recording.c) |
 | Replay player: incremental playback, keyframe ring, timeline scrub, outliner | ✅ | ✅ (test_recording.c viewer subtests) |
 | Debug draw: `world_draw` with the complete `DebugDraw` trait + color palette | ✅ | ✅ |
 | Large world mode (`double-precision` feature = `BOX2D_DOUBLE_PRECISION`) | ✅ | ✅ (test_large_world.c) |
 
-Not ported (by design): threading/task system (the port is serial), the global world
-registry (worlds are owned values), and the C arena allocator (Rust `Vec`s).
+Worlds are owned Rust values. Native workers use scoped threads for broad-phase
+pair generation, integration and large colored contact and joint batches.
+The caller can advance the phases with `world_begin_step` and
+`world_continue_step`. Browser builds run on the host thread. Contact kernels
+use SSE2, AVX2, NEON or WASM SIMD128 where available, with a portable fallback.
 
 ### WASM targets
 
@@ -75,12 +77,13 @@ nanoseconds:
 box2d_rust::timer::set_clock(Some(host_nanos));
 ```
 
-## Performance
+## Historical single-worker benchmarks
+
+These measurements predate the current SIMD and worker implementation.
 
 The port is measured against the C reference using the C repo's own `benchmark` app (10
 scenes) and a line-for-line Rust port of it (`examples/benchmark`, run with
-`cargo run --release --example benchmark`). Both run **single-threaded** — the Rust port is
-serial by design, so C runs with `-w=1` (its serial fallback, no scheduler). Both use the
+`cargo run --release --example benchmark`). Both used a single worker (C with `-w=1`), the
 same scenes, the same constants, `dt = 1/60`, 4 sub-steps, and the warm-up step excluded.
 
 Methodology: scenes are measured **interleaved** — C then Rust for each scene, back-to-back,
@@ -124,18 +127,6 @@ measurement → 1.45× (release-mode validator gating) → 1.25× (SIMD contact 
    `[f32; 4]` lane-wise Rust: graph colors run wide, the overflow set stays scalar, and per-lane
    op order is identical to C, so the determinism hash is unchanged. This took the geometric mean
    from 1.45× to 1.25× and closed most of the pyramid-scene gap.
-
-### What remains
-
-1. **Wide-kernel codegen.** Pyramid-type scenes (`large_pyramid` / `many_pyramids`, ~1.45×) are
-   still contact-solver-bound — likely the gap between rustc's autovectorized lane loops and C's
-   hand-written SSE2 intrinsics in the prepare/solve kernels. Explicit `core::arch` intrinsics are
-   a possible next step, at the cost of unsafe code.
-2. **Residual codegen differences (~1.15–1.35×)** elsewhere — general per-scene overhead relative
-   to MSVC /O2; profile the residual after the intrinsics work.
-
-Multithreading (a work-stealing solver like C's built-in scheduler) is a separate, larger
-lever — the C version gains ~Nx with workers; the port is serial today by design.
 
 ## Porting principles
 

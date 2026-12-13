@@ -599,6 +599,7 @@ dependencies = [
  "agg-gui-web-shell",
  "box2d-rust",
  "box2d-wasm",
+ "js-sys",
  "miniz_oxide",
  "serde_json",
  "wasm-bindgen",

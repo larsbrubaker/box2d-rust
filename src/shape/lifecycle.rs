@@ -281,6 +281,7 @@ pub fn create_chain_segment_shape(
 
     // No parent chain shape
     let mut local = *chain_segment;
+    super::chain::fix_ghost_vertices(&mut local);
     local.chain_id = NULL_INDEX;
 
     let id = create_shape(world, body_id, def, ShapeGeometry::ChainSegment(local));

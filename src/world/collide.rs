@@ -162,8 +162,23 @@ fn collide_contact(
     // optimization. This is inspired by persistent contact manifolds used in
     // some physics engines, such as PhysX. However, this allows larger
     // relative motion and has fewer tuning parameters (just one).
+    let toi =
+        (body_sim_a.flags | body_sim_b.flags) & crate::body::body_flags::HAD_TIME_OF_IMPACT != 0;
+    if toi {
+        contact_sim.sim_flags |= contact_flags::SIM_HAD_TIME_OF_IMPACT;
+    } else {
+        contact_sim.sim_flags &= !contact_flags::SIM_HAD_TIME_OF_IMPACT;
+    }
+    let chain = [contact_sim.shape_id_a, contact_sim.shape_id_b]
+        .iter()
+        .any(|&i| {
+            matches!(
+                world.shapes[i as usize].geometry,
+                crate::collision::ShapeGeometry::ChainSegment(_)
+            )
+        });
     if recycle_distance > 0.0
-        && (body_sim_a.flags | body_sim_b.flags) & crate::body::body_flags::IS_FAST == 0
+        && (was_touching || (!toi && !chain))
         && contact_sim.sim_flags & contact_flags::SIM_RELATIVE_TRANSFORM_VALID != 0
         && contact_sim.sim_flags & contact_flags::RECYCLE != 0
     {

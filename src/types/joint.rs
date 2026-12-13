@@ -219,6 +219,58 @@ impl Default for MotorJointDef {
 }
 
 /// A filter joint is used to disable collision between two specific bodies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoverJointDef {
+    pub base: JointDef,
+    pub linear_velocity: Vec2,
+    pub max_velocity_force: Vec2,
+    pub internal_value: i32,
+}
+pub fn default_mover_joint_def() -> MoverJointDef {
+    MoverJointDef {
+        base: default_joint_def(),
+        linear_velocity: VEC2_ZERO,
+        max_velocity_force: VEC2_ZERO,
+        internal_value: SECRET_COOKIE,
+    }
+}
+impl Default for MoverJointDef {
+    fn default() -> Self {
+        default_mover_joint_def()
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PogoJointDef {
+    pub base: JointDef,
+    pub normal: Vec2,
+    pub rest_length: f32,
+    pub hertz: f32,
+    pub damping_ratio: f32,
+    pub max_tension_force: f32,
+    pub max_compression_force: f32,
+    pub impulse: f32,
+    pub velocity: f32,
+    pub internal_value: i32,
+}
+pub fn default_pogo_joint_def() -> PogoJointDef {
+    PogoJointDef {
+        base: default_joint_def(),
+        normal: VEC2_ZERO,
+        rest_length: 0.,
+        hertz: 0.,
+        damping_ratio: 0.,
+        max_tension_force: 0.,
+        max_compression_force: 0.,
+        impulse: 0.,
+        velocity: 0.,
+        internal_value: SECRET_COOKIE,
+    }
+}
+impl Default for PogoJointDef {
+    fn default() -> Self {
+        default_pogo_joint_def()
+    }
+}
 /// (b2FilterJointDef)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FilterJointDef {
@@ -240,6 +292,34 @@ pub fn default_filter_joint_def() -> FilterJointDef {
 impl Default for FilterJointDef {
     fn default() -> Self {
         default_filter_joint_def()
+    }
+}
+
+/// (b2MotionLockJointDef)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MotionLockJointDef {
+    /// Base joint definition
+    pub base: JointDef,
+    pub lock_linear_x: bool,
+    pub lock_linear_y: bool,
+
+    /// Used internally to detect a valid definition. DO NOT SET.
+    pub internal_value: i32,
+}
+
+/// (b2DefaultMotionLockJointDef)
+pub fn default_motion_lock_joint_def() -> MotionLockJointDef {
+    MotionLockJointDef {
+        base: default_joint_def(),
+        lock_linear_x: false,
+        lock_linear_y: false,
+        internal_value: SECRET_COOKIE,
+    }
+}
+
+impl Default for MotionLockJointDef {
+    fn default() -> Self {
+        default_motion_lock_joint_def()
     }
 }
 
@@ -348,6 +428,7 @@ pub struct RevoluteJointDef {
 
     /// The maximum motor torque, typically in newton-meters
     pub max_motor_torque: f32,
+    pub max_spring_torque: f32,
 
     /// The desired motor speed in radians per second
     pub motor_speed: f32,
@@ -368,7 +449,8 @@ pub fn default_revolute_joint_def() -> RevoluteJointDef {
         lower_angle: 0.0,
         upper_angle: 0.0,
         enable_motor: false,
-        max_motor_torque: 0.0,
+        max_motor_torque: 0.,
+        max_spring_torque: f32::MAX,
         motor_speed: 0.0,
         internal_value: SECRET_COOKIE,
     }

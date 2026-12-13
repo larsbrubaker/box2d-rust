@@ -37,6 +37,9 @@ fn r_joint_type(r: &mut SnapReader) -> JointType {
         3 => JointType::Prismatic,
         4 => JointType::Revolute,
         5 => JointType::Weld,
+        8 => JointType::Mover,
+        9 => JointType::Pogo,
+        7 => JointType::MotionLock,
         _ => JointType::Wheel,
     }
 }
@@ -103,6 +106,44 @@ fn ser_payload(buf: &mut Vec<u8>, p: &JointPayload) {
             rec_w_bool(buf, d.enable_limit);
             rec_w_bool(buf, d.enable_motor);
         }
+        JointPayload::Mover(j) => {
+            rec_w_u8(buf, 8);
+            rec_w_vec2(buf, j.linear_velocity);
+            rec_w_vec2(buf, j.max_velocity_force);
+            rec_w_vec2(buf, j.linear_velocity_impulse);
+            rec_w_i32(buf, j.index_a);
+            rec_w_i32(buf, j.index_b);
+            rec_w_f32(buf, j.linear_mass);
+        }
+        JointPayload::Pogo(j) => {
+            rec_w_u8(buf, 9);
+            rec_w_vec2(buf, j.normal);
+            rec_w_f32(buf, j.rest_length);
+            rec_w_f32(buf, j.hertz);
+            rec_w_f32(buf, j.damping_ratio);
+            rec_w_f32(buf, j.max_tension_force);
+            rec_w_f32(buf, j.max_compression_force);
+            rec_w_f32(buf, j.impulse);
+            rec_w_f32(buf, j.velocity);
+            rec_w_xf(buf, j.frame_a);
+            rec_w_xf(buf, j.frame_b);
+            rec_w_vec2(buf, j.delta_center);
+            rec_w_i32(buf, j.index_a);
+            rec_w_i32(buf, j.index_b);
+            rec_w_f32(buf, j.linear_mass);
+        }
+        JointPayload::MotionLock(j) => {
+            rec_w_u8(buf, 7);
+            rec_w_bool(buf, j.lock_linear[0]);
+            rec_w_bool(buf, j.lock_linear[1]);
+            rec_w_vec2(buf, j.linear_impulse);
+            rec_w_i32(buf, j.index_a);
+            rec_w_i32(buf, j.index_b);
+            rec_w_xf(buf, j.frame_a);
+            rec_w_xf(buf, j.frame_b);
+            rec_w_vec2(buf, j.separation);
+            rec_w_bool(buf, j.diagonal);
+        }
         JointPayload::Filter => rec_w_u8(buf, 1),
         JointPayload::Motor(m) => {
             rec_w_u8(buf, 2);
@@ -165,6 +206,7 @@ fn ser_payload(buf: &mut Vec<u8>, p: &JointPayload) {
             rec_w_f32(buf, rv.damping_ratio);
             rec_w_f32(buf, rv.target_angle);
             rec_w_f32(buf, rv.max_motor_torque);
+            rec_w_f32(buf, rv.max_spring_torque);
             rec_w_f32(buf, rv.motor_speed);
             rec_w_f32(buf, rv.lower_angle);
             rec_w_f32(buf, rv.upper_angle);
@@ -257,6 +299,40 @@ fn des_payload(r: &mut SnapReader) -> JointPayload {
             d.enable_motor = r.r_bool();
             JointPayload::Distance(d)
         }
+        8 => JointPayload::Mover(crate::joint::MoverJoint {
+            linear_velocity: r_vec2(r),
+            max_velocity_force: r_vec2(r),
+            linear_velocity_impulse: r_vec2(r),
+            index_a: r.r_i32(),
+            index_b: r.r_i32(),
+            linear_mass: r.r_f32(),
+        }),
+        9 => JointPayload::Pogo(crate::joint::PogoJoint {
+            normal: r_vec2(r),
+            rest_length: r.r_f32(),
+            hertz: r.r_f32(),
+            damping_ratio: r.r_f32(),
+            max_tension_force: r.r_f32(),
+            max_compression_force: r.r_f32(),
+            impulse: r.r_f32(),
+            velocity: r.r_f32(),
+            frame_a: r_xf(r),
+            frame_b: r_xf(r),
+            delta_center: r_vec2(r),
+            index_a: r.r_i32(),
+            index_b: r.r_i32(),
+            linear_mass: r.r_f32(),
+        }),
+        7 => JointPayload::MotionLock(crate::joint::MotionLockJoint {
+            lock_linear: [r.r_bool(), r.r_bool()],
+            linear_impulse: r_vec2(r),
+            index_a: r.r_i32(),
+            index_b: r.r_i32(),
+            frame_a: r_xf(r),
+            frame_b: r_xf(r),
+            separation: r_vec2(r),
+            diagonal: r.r_bool(),
+        }),
         1 => JointPayload::Filter,
         2 => {
             let mut m = MotorJoint::default();
@@ -321,6 +397,7 @@ fn des_payload(r: &mut SnapReader) -> JointPayload {
             rv.damping_ratio = r.r_f32();
             rv.target_angle = r.r_f32();
             rv.max_motor_torque = r.r_f32();
+            rv.max_spring_torque = r.r_f32();
             rv.motor_speed = r.r_f32();
             rv.lower_angle = r.r_f32();
             rv.upper_angle = r.r_f32();

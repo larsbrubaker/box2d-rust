@@ -241,6 +241,8 @@ pub fn rec_w_chaindef(buf: &mut Vec<u8>, v: &ChainDef) {
     for point in v.points.iter() {
         rec_w_vec2(buf, *point);
     }
+    rec_w_vec2(buf, v.ghost1);
+    rec_w_vec2(buf, v.ghost2);
     rec_w_i32(buf, v.materials.len() as i32);
     for material in v.materials.iter() {
         rec_w_material(buf, *material);
@@ -296,6 +298,27 @@ pub fn rec_w_motorjointdef(buf: &mut Vec<u8>, v: &MotorJointDef) {
     rec_w_f32(buf, v.max_spring_torque);
 }
 
+pub fn rec_w_moverjointdef(buf: &mut Vec<u8>, j: &crate::types::MoverJointDef) {
+    rec_w_joint_base(buf, &j.base);
+    rec_w_vec2(buf, j.linear_velocity);
+    rec_w_vec2(buf, j.max_velocity_force);
+}
+pub fn rec_w_pogojointdef(buf: &mut Vec<u8>, j: &crate::types::PogoJointDef) {
+    rec_w_joint_base(buf, &j.base);
+    rec_w_vec2(buf, j.normal);
+    rec_w_f32(buf, j.rest_length);
+    rec_w_f32(buf, j.hertz);
+    rec_w_f32(buf, j.damping_ratio);
+    rec_w_f32(buf, j.max_tension_force);
+    rec_w_f32(buf, j.max_compression_force);
+    rec_w_f32(buf, j.impulse);
+    rec_w_f32(buf, j.velocity);
+}
+pub fn rec_w_motionlockjointdef(buf: &mut Vec<u8>, v: &crate::types::MotionLockJointDef) {
+    rec_w_joint_base(buf, &v.base);
+    rec_w_bool(buf, v.lock_linear_x);
+    rec_w_bool(buf, v.lock_linear_y);
+}
 pub fn rec_w_filterjointdef(buf: &mut Vec<u8>, v: &FilterJointDef) {
     rec_w_joint_base(buf, &v.base);
 }
@@ -325,6 +348,7 @@ pub fn rec_w_revolutejointdef(buf: &mut Vec<u8>, v: &RevoluteJointDef) {
     rec_w_f32(buf, v.upper_angle);
     rec_w_bool(buf, v.enable_motor);
     rec_w_f32(buf, v.max_motor_torque);
+    rec_w_f32(buf, v.max_spring_torque);
     rec_w_f32(buf, v.motor_speed);
 }
 

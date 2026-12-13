@@ -276,3 +276,37 @@ impl SimWorld {
         self.track_joint(joint_id)
     }
 }
+
+impl SimWorld {
+    /// A lock at B's center of mass, expressed in world axes.
+    pub fn add_motion_lock(&mut self, ground: usize, body: usize, x: bool, y: bool, collide: bool) {
+        use box2d_rust::{
+            body::*, joint::create_motion_lock_joint, math_functions::invert_rot,
+            types::default_motion_lock_joint_def,
+        };
+        let mut d = default_motion_lock_joint_def();
+        let a = self.body_id_at(ground);
+        let b = self.body_id_at(body);
+        d.base.body_id_a = a;
+        d.base.body_id_b = b;
+        d.base.local_frame_a.p =
+            body_get_local_point(&self.world, a, body_get_world_center(&self.world, b));
+        d.base.local_frame_a.q = invert_rot(body_get_rotation(&self.world, a));
+        d.base.local_frame_b.p = body_get_local_center(&self.world, b);
+        d.base.local_frame_b.q = invert_rot(body_get_rotation(&self.world, b));
+        d.base.collide_connected = collide;
+        d.lock_linear_x = x;
+        d.lock_linear_y = y;
+        self.joints
+            .push(create_motion_lock_joint(&mut self.world, &d));
+    }
+    pub fn apply_angular_impulse(&mut self, index: usize, impulse: f32) {
+        let id = self.body_id_at(index);
+        box2d_rust::body::body_apply_angular_impulse(&mut self.world, id, impulse, true);
+    }
+    pub fn remove_last_joint(&mut self) {
+        if let Some(id) = self.joints.pop() {
+            box2d_rust::joint::destroy_joint(&mut self.world, id, true);
+        }
+    }
+}

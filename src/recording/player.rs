@@ -152,7 +152,7 @@ impl RecPlayer {
         if header.magic != super::REC_MAGIC
             || header.version_major != super::REC_VERSION_MAJOR
             || header.version_minor != super::REC_VERSION_MINOR
-            || header.pointer_width != std::mem::size_of::<usize>() as u8
+            || !matches!(header.pointer_width, 4 | 8)
             || header.big_endian != 0
         {
             return None;
@@ -557,6 +557,11 @@ impl RecPlayer {
     /// The number of steps replayed so far. (b2RecPlayer_GetFrame)
     pub fn frame(&self) -> i32 {
         self.frame
+    }
+
+    /// Original recording, including the seed snapshot, independent of seek position.
+    pub fn recording_bytes(&self) -> &[u8] {
+        &self.data
     }
 
     /// Static metadata for the recording. (b2RecPlayer_GetInfo)

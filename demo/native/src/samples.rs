@@ -1,6 +1,10 @@
 use super::*;
-use box2d_wasm::TreeDemo;
+use crate::tree::TreePanel;
 pub struct Sample {
+    pub joint_panel: Option<joint_controls::Panel>,
+    pub dynamic: Option<box2d_wasm::DynamicMover>,
+    pub speed_scale: f32,
+    pub experiment: Option<restitution::Experiment>,
     pub sim: SimWorld,
     pub home: [f64; 3],
     pub gravity: f32,
@@ -10,17 +14,24 @@ pub struct Sample {
     pub info: String,
     name: &'static str,
     group: &'static str,
-    tree: Option<TreeDemo>,
+    pub world_query: Option<collision::world::WorldQuery>,
+    pub query: Option<collision::Query>,
+    pub tree: Option<TreePanel>,
     player: Option<usize>,
     pub water: [f32; 3],
+    pub locks: [bool; 3],
     pub wake: bool,
     pub merged: bool,
     events: [u64; 5],
-    record: Vec<Vec<u8>>,
+    pub replay: Option<box2d_wasm::SimPlayer>,
 }
 impl Default for Sample {
     fn default() -> Self {
         Self {
+            joint_panel: None,
+            experiment: None,
+            dynamic: None,
+            speed_scale: 1.,
             sim: SimWorld::new(-10.),
             home: [0., 5., 10.],
             gravity: -10.,
@@ -30,13 +41,16 @@ impl Default for Sample {
             info: String::new(),
             name: "",
             group: "",
+            world_query: None,
+            query: None,
             tree: None,
             player: None,
             water: [6., 2., 0.],
+            locks: [false, false, true],
             wake: true,
             merged: false,
             events: [0; 5],
-            record: vec![],
+            replay: None,
         }
     }
 }
@@ -53,6 +67,9 @@ impl Sample {
         };
         let s = &mut a.sim;
         recipe::apply(s, data);
+        if group == "Joints" {
+            a.joint_panel = joint_controls::Panel::new(name, s);
+        }
         match (group, name) {
             (_, "Buoyancy") => {
                 a.home = [0., 6., 9.];
@@ -119,6 +136,9 @@ impl Sample {
                 a.home = [6., 5., 9.];
                 a.mover = Some([2., 8.]);
             }
+            ("Character", "Dynamic Mover") => {
+                a.dynamic = Some(box2d_wasm::DynamicMover::new(s));
+            }
             ("Character", _) => {
                 floor(s);
                 for k in 0..9 {
@@ -134,49 +154,26 @@ impl Sample {
                 a.player = Some(id);
             }
             ("Collision", "Dynamic Tree") => {
-                let mut t = TreeDemo::new();
-                t.set_rows(28);
-                t.set_columns(28);
-                t.build_tree();
-                let b = t.root_bounds();
-                a.home = [
-                    (b[0] + b[2]) as f64 / 2.,
-                    (b[1] + b[3]) as f64 / 2.,
-                    (b[3] - b[1]) as f64 * 0.6,
-                ];
-                a.tree = Some(t);
+                a.home = [500., 500., 525.];
+                a.tree = Some(TreePanel::new());
             }
-            ("Collision", "Time of Impact") => {
-                let out = box2d_wasm::collision_time_of_impact();
-                a.info = format!("Impact at {:.4} of sweep", out[1]);
-                a.home = [-16., 45., 3.];
-                a.lines.push([out[9], out[10], out[17], out[18]]);
-                a.points.push([out[13], out[14]]);
-                s.add_static_box(-16., 45., 0.25, 0.25);
+            (
+                "Collision",
+                "Manifold" | "Smooth Manifold" | "Time of Impact" | "Ray Cast" | "Shape Distance"
+                | "Shape Cast",
+            ) => {
+                a.query = Some(collision::Query::new(name));
             }
-            ("Collision", "Shape Cast" | "Shape Distance") => {
-                a.home = [0., 0., 4.];
-                s.add_static_box(0., 0., 1., 1.);
-                s.add_circle(-3., 0.6, 0.45, 1.);
+            ("Collision", "Cast World" | "Overlap World") => {
+                a.world_query = Some(collision::world::WorldQuery::new(
+                    s,
+                    name == "Overlap World",
+                ));
             }
-            ("Collision", "Manifold" | "Smooth Manifold") => {
-                a.home = [0., 1., 4.];
-                s.set_gravity(0., -10.);
-                if name == "Manifold" {
-                    s.add_circle(0., 0., 0.5, 1.);
-                    floor(s);
-                } else {
-                    s.add_chain(
-                        &[7., 0., 4., 0., 1., -0.3, -2., 0., -5., 2., -8., 2.],
-                        false,
-                    );
-                }
-                s.add_circle(-0.3, 3., 0.5, 1.);
-            }
-            ("Collision", "Ray Cast" | "Cast World") | ("Benchmark", "Queries") => {
+            ("Benchmark", "Queries") => {
                 a.home = [0., 5., 10.];
                 s.set_gravity(0., 0.);
-                let n = if name == "Queries" { 500 } else { 12 };
+                let n = 500;
                 for j in 0..n {
                     let angle = j as f32 * 2.4;
                     let d = 3. + (j % 6) as f32;
@@ -217,91 +214,61 @@ impl Sample {
                 a.chain_outline(false);
             }
             ("Geometry", "Convex Hull") => {
-                a.home = [0., 0., 12.];
-                box2d_wasm::geometry_hull_reset();
+                a.home = [0.5, 0., 7.5];
+                a.show_hull(box2d_wasm::geometry_hull_reset());
             }
             ("Issues", "Bullet Thin Plate") => {
                 s.add_static_box(0., 5., 0.035, 4.);
                 s.add_bullet(-10., 5., 0.1, 180., 0.);
             }
-            ("Joints", "Desk Lamp") => {
-                floor(s);
-                let base = s.add_static_box(0., 0.5, 2., 0.5);
-                let lower = s.add_box_rotated(-1.5, 3., 0.25, 2.5, 1., 0.6435011);
-                let upper = s.add_box_rotated(-1., 6.5, 2.5, 0.22, 1., 0.6435011);
-                let shade = s.add_box(2., 8., 1.2, 0.7, 0.5);
-                for (l, r, x, y) in [
-                    (base, lower, 0., 1.),
-                    (lower, upper, -3., 5.),
-                    (upper, shade, 1., 8.),
-                ] {
-                    s.add_revolute_joint(
-                        l, r, x, y, false, 0., 0., false, 0., 0., true, 3., 0.7, false,
-                    );
-                }
-            }
+            ("Joints", "Desk Lamp") => s.desk_lamp(),
             ("Joints", "Locked Joints") => {
-                let b = s.add_static_box(0., 9., 6., 0.2);
-                for j in 0..5 {
-                    let x = j as f32 * 2. - 4.;
-                    let id = s.add_box(x, 6., 0.6, 2., 1.);
-                    s.add_revolute_joint(
-                        b, id, x, 9., true, 0., 0., false, 0., 0., false, 0., 0., false,
-                    );
-                }
+                let ground = s.add_body(0., 0., 0., 0);
+                s.body_set_name(ground, "lock ground");
             }
-            ("Joints", "Theo Jansen") => walker(s),
+            ("Joints", "Motion Lock Joint") => {
+                let ground = s.add_segment(-20., 0., 20., 0.);
+                for (x, label, lx, ly) in [
+                    (-6., "point", true, true),
+                    (0., "line x", false, true),
+                    (6., "line y", true, false),
+                ] {
+                    let id = s.add_body(x, 4., 0., 2);
+                    s.body_set_name(id, label);
+                    s.enable_body_sleep(id, false);
+                    s.attach_box(id, 1., 0.5, 0., 0., 0., 1., 0.6, 0.);
+                    s.add_motion_lock(ground, id, lx, ly, true);
+                }
+                let platform = s.add_body(0., 8., 0., 2);
+                s.body_set_name(platform, "platform");
+                s.enable_body_sleep(platform, false);
+                s.set_motion_locks(platform, false, false, true);
+                s.attach_box(platform, 2., 0.05, 0., 0., 0., 1., 0.6, 0.);
+                let md = s.get_mass_data(platform);
+                s.set_mass_data(platform, 1., 0., 0., md[3] / md[0]);
+                s.add_motion_lock(ground, platform, true, true, false);
+                let ball = s.add_body(0., 9., 0., 2);
+                s.enable_body_sleep(ball, false);
+                s.attach_circle(ball, 0., 0., 0.5, 1., 0.6, 0.);
+                let md = s.get_mass_data(ball);
+                s.set_mass_data(ball, 10., 0., 0., 10. * md[3] / md[0]);
+            }
+            ("Joints", "Theo Jansen") => s.theo_jansen(),
             ("Replay", "Viewer") => {
                 floor(s);
                 for j in 0..8 {
                     s.add_bouncy_ball(j as f32 * 1.5 - 5., j as f32 + 3., 0.6, 0.85);
                 }
+                assert!(s.start_recording());
                 for _ in 0..240 {
-                    a.record.push(s.snapshot());
                     s.step(DT, 4);
                 }
-                s.restore(&a.record[0]);
+                a.replay = box2d_wasm::SimPlayer::open(&s.stop_recording());
             }
-            ("Restitution", _) if data.is_empty() => {
-                floor(s);
-                let n = match name {
-                    "Circle Stack Restitution" => 7,
-                    "Restitution Propagation" => 12,
-                    "Two Box Restitution" | "Circle Restitution" => 2,
-                    _ => 1,
-                };
-                for j in 0..n {
-                    let y = if j == n - 1 {
-                        (j + 7) as f32
-                    } else {
-                        j as f32 + 0.5
-                    };
-                    if name.contains("Box") {
-                        let id = s.add_body(
-                            0.,
-                            y,
-                            if name.starts_with("Rotated") {
-                                0.55
-                            } else {
-                                0.
-                            },
-                            2,
-                        );
-                        s.attach_box(id, 0.5, 0.5, 0., 0., 0., 1., 0.4, 0.9);
-                    } else {
-                        s.add_bouncy_ball(
-                            0.,
-                            y,
-                            0.5,
-                            if name == "Circle Restitution" {
-                                1.
-                            } else {
-                                0.85
-                            },
-                        );
-                    }
-                }
-                a.home = [0., 8., 11.];
+            ("Restitution", _) => {
+                let mut experiment = restitution::Experiment::new(name);
+                experiment.build(name, s, &mut a.lines);
+                a.experiment = Some(experiment);
             }
             ("Shapes", "Tangent Speed") => {
                 for j in 0..12 {
@@ -312,6 +279,24 @@ impl Sample {
         }
         a.gravity = a.sim.get_gravity()[1];
         a
+    }
+    pub fn show_hull(&mut self, v: Vec<f32>) {
+        let n = 6 + 2 * v[1] as usize;
+        self.points = v[6..n].as_chunks::<2>().0.to_vec();
+        let h = v[n..].as_chunks::<2>().0;
+        self.lines.clear();
+        for (j, &[x, y]) in h.iter().enumerate() {
+            let [u, w] = h[(j + 1) % h.len()];
+            self.lines.push([x, y, u, w]);
+        }
+        self.info = format!(
+            "Generation {}   {} vertices   {} {} {}",
+            v[0] as i32,
+            h.len(),
+            if v[2] == 0. { "Failed" } else { "" },
+            if v[4] != 0. { "Auto" } else { "" },
+            if v[5] != 0. { "Bulk" } else { "" }
+        );
     }
     pub fn chain_outline(&mut self, merged: bool) {
         use box2d_rust::{
@@ -344,15 +329,41 @@ impl Sample {
             }
         }
     }
-    pub fn advance(&mut self, keys: [bool; 3], frame: u64, substeps: i32) {
+    pub fn toggle_lock(&mut self, i: usize) {
+        self.locks[i] = !self.locks[i];
+        let [x, y, rotation] = self.locks;
         let s = &mut self.sim;
+        while s.joint_count() > 6 {
+            s.remove_last_joint();
+        }
+        for b in 1..=6 {
+            s.set_motion_locks(b, false, false, rotation);
+            if x || y {
+                s.add_motion_lock(7, b, x, y, false);
+            }
+            s.set_awake(b, true);
+        }
+    }
+    pub fn advance(&mut self, keys: [bool; 4], frame: u64, substeps: i32) {
+        let s = &mut self.sim;
+        if self.query.is_some() {
+            return;
+        }
         let axis = keys[1] as i32 - keys[0] as i32;
         let time = frame as f32 * DT;
-        if !self.record.is_empty() {
-            let i = (frame as usize + 1) % self.record.len();
-            s.restore(&self.record[i]);
-            self.info = format!("Playback  {} / {}", i + 1, self.record.len());
+        if let Some(player) = &mut self.replay {
+            player.step_frame();
             return;
+        }
+        if let Some(m) = &mut self.dynamic {
+            m.update(
+                s,
+                DT,
+                axis as f32,
+                self.speed_scale,
+                keys[2],
+                &mut self.lines,
+            );
         }
         if let Some(id) = self.player {
             let v = s.get_linear_velocity(id);
@@ -366,10 +377,8 @@ impl Sample {
                 },
             );
         }
-        if self.name == "Driving" {
-            for j in s.joint_count() - 2..s.joint_count() {
-                s.wheel_set_motor_speed(j, -axis as f32 * 38.);
-            }
+        if let Some(panel) = &mut self.joint_panel {
+            panel.before_step(s, keys);
         }
         if self.name == "Pinball" {
             s.revolute_set_motor_speed(0, if keys[0] { 25. } else { -12. });
@@ -389,10 +398,6 @@ impl Sample {
                 DT,
                 true,
             ),
-            ("Joints", "Motor Joint") => {
-                let t = time + DT;
-                s.set_target_transform(1, 6. * (2. * t).sin(), 8. + 4. * t.sin(), 2. * t, DT, true);
-            }
             ("Shapes", "Wind") => {
                 for i in 1..=10 {
                     s.apply_wind_to_body(
@@ -410,7 +415,73 @@ impl Sample {
             }
             _ => {}
         }
+        if keys[3] {
+            match self.name {
+                "Locked Joints" => s.apply_linear_impulse_to_center(1, 100., 0., true),
+                "Motion Lock Joint" => {
+                    for b in 1..=3 {
+                        s.apply_linear_impulse_to_center(b, 5., 5., true);
+                        s.apply_angular_impulse(b, 2.);
+                    }
+                }
+                _ => {}
+            }
+        }
         s.step(DT, substeps);
+        if self.name == "User Constraint" {
+            let [a, b] = s.user_constraint(DT, &mut self.lines);
+            self.info = format!("Forces {a:.2}, {b:.2} N");
+        }
+        if let Some(panel) = &mut self.joint_panel {
+            self.info = match self.name {
+                "Door" => format!("Max translation error {:.6}", panel.translation_error(s)),
+                "Driving" => format!("{:.2} km/h", s.get_linear_velocity(27)[0] * 3.6),
+                "Cantilever" => format!("Tip y {:.2}", s.body_world_point(8, 0., 0.)[1]),
+                "Desk Lamp" => format!(
+                    "Post / elbow {:.2} / {:.2} N m    Springs {:.2} / {:.2} N",
+                    s.revolute_get_motor_torque(0),
+                    s.revolute_get_motor_torque(4),
+                    s.distance_spring_force(5),
+                    s.distance_spring_force(6)
+                ),
+                "Motor Joint" => {
+                    let f = s.joint_constraint_ft(0);
+                    format!("Force ({:.0}, {:.0})    Torque {:.0}", f[0], f[1], f[2])
+                }
+                "Prismatic" => format!(
+                    "Motor force {:.1}    Translation {:.1}    Speed {:.8}",
+                    s.prismatic_get_motor_force(0),
+                    s.prismatic_get_translation(0),
+                    s.prismatic_get_current_speed(0)
+                ),
+                "Revolute" => format!(
+                    "Angle {:.1}°    Motor torques {:.1} / {:.1}",
+                    s.revolute_get_angle(0).to_degrees(),
+                    s.revolute_get_motor_torque(0),
+                    s.revolute_get_motor_torque(1)
+                ),
+                "Wheel" => format!("Motor torque {:.1}", s.wheel_get_motor_torque(0)),
+                _ => String::new(),
+            }
+        }
+        if let Some(m) = &self.dynamic {
+            let p = s.body_world_center(1);
+            self.lines
+                .push([p[0], p[1], p[0] + m.velocity.x, p[1] + m.velocity.y]);
+            self.info = format!(
+                "Position {:.2}, {:.2}     Velocity {:.2}, {:.2}",
+                p[0], p[1], m.velocity.x, m.velocity.y
+            );
+        }
+        if let Some(e) = &mut self.experiment {
+            e.measure(self.name, s, &mut self.lines);
+        }
+        if self.name == "Motion Lock Joint" {
+            self.info = format!(
+                "10 kg circle on 1 kg platform    gap {:.3} m",
+                s.body_world_center(5)[1] - 8.55
+            );
+        }
         if self.mover.is_some() {
             let p = s.mover_update(DT, axis as f32, keys[2]);
             self.mover = Some([p[0], p[1]]);
@@ -426,91 +497,29 @@ impl Sample {
                 );
                 self.points = s
                     .hit_events()
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|v| [v[0], v[1]])
                     .collect();
             }
-            ("Collision", "Overlap World") => {
-                let x = 10. * time.cos();
-                let y = 9. + 6. * time.sin();
-                let r = 4.;
-                let hits = s.overlap_shape_hits(x, y, &[0., 0.], r);
-                self.info = format!("{} overlaps", hits.len());
-                self.lines.clear();
-                self.points.clear();
-                let poses = s.positions();
-                for i in hits {
-                    if let Some(p) = poses.get(3 * i.max(0) as usize..).filter(|p| p.len() >= 2) {
-                        self.points.push([p[0], p[1]]);
-                    }
-                }
-                let f = |i: i32| {
-                    let a = std::f32::consts::TAU * i as f32 / 48.;
-                    (x + r * a.cos(), y + r * a.sin())
-                };
-                for i in 0..48 {
-                    let (x, y) = f(i);
-                    let (u, v) = f(i + 1);
-                    self.lines.push([x, y, u, v]);
-                }
+            ("Collision", "Cast World" | "Overlap World") => {
+                self.world_query.as_mut().unwrap().update(s, true);
             }
             ("Geometry", "Convex Hull") => {
-                if frame % 60 == 0 {
-                    box2d_wasm::geometry_hull_key(71);
-                }
-                let v = box2d_wasm::geometry_hull_step(true);
-                let n = 6 + 2 * v[1] as usize;
-                self.points = v[6..n].chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-                self.lines.clear();
-                let h = &v[n..];
-                for j in (0..h.len()).step_by(2) {
-                    let k = (j + 2) % h.len();
-                    self.lines.push([h[j], h[j + 1], h[k], h[k + 1]]);
-                }
+                self.show_hull(box2d_wasm::geometry_hull_step(true));
             }
             ("Collision", "Dynamic Tree") => {
                 let t = self.tree.as_mut().unwrap();
-                t.step();
-                let b = t.root_bounds();
-                self.home = [
-                    (b[0] + b[2]) as f64 / 2.,
-                    (b[1] + b[3]) as f64 / 2.,
-                    (b[3] - b[1]) as f64 * 0.6,
-                ];
-                self.lines.clear();
-                for r in t.leaf_boxes().chunks_exact(4) {
-                    let (x, y, u, v) = (r[0], r[1], r[2], r[3]);
-                    self.lines
-                        .extend([[x, y, u, y], [u, y, u, v], [u, v, x, v], [x, v, x, y]]);
-                }
+                self.info = t.tick();
             }
-            ("Collision", "Shape Distance" | "Shape Cast") => {
-                let p = s.positions();
-                let (x, y) = (p[3], p[4]);
-                let a = [-1., -1., 1., -1., 1., 1., -1., 1.];
-                let b = [0., 0.];
-                if self.name == "Shape Distance" {
-                    let q = box2d_wasm::collision_shape_distance(&a, 0., &b, 0.45, x, y, 0., true);
-                    self.lines = vec![[q[0], q[1], q[2], q[3]]];
-                    self.info = format!("Distance  {:.3} m", q[4]);
-                } else {
-                    let q = box2d_wasm::collision_shape_cast(
-                        &a, 0., &b, 0.45, x, y, 0., 6., 0., 1., false,
-                    );
-                    self.lines = vec![[x, y, x + 6., y]];
-                    self.points.clear();
-                    if q[0] > 0. {
-                        self.points.push([q[2], q[3]]);
-                    }
-                }
-            }
-            ("Collision", "Ray Cast" | "Cast World") | ("Benchmark", "Queries" | "Cast") => {
+            ("Benchmark", "Queries" | "Cast") => {
                 self.lines.clear();
                 self.points.clear();
                 let n = if self.group == "Benchmark" { 128 } else { 1 };
                 let [x, y, r] = self.home.map(|x| x as f32);
                 for i in 0..n {
-                    let t = time + i as f32 * 6.283185 / n as f32;
+                    let t = time + i as f32 * std::f32::consts::TAU / n as f32;
                     let (dx, dy) = (r * t.cos(), r * t.sin());
                     let q = s.cast_ray_closest(x, y, dx, dy);
                     self.lines.push([x, y, x + q[5] * dx, y + q[5] * dy]);
@@ -526,20 +535,4 @@ impl Sample {
 }
 fn floor(s: &mut SimWorld) {
     s.add_static_box(0., -1., 20., 1.);
-}
-fn walker(s: &mut SimWorld) {
-    floor(s);
-    let frame = s.add_box(0., 5., 2.5, 0.4, 1.);
-    let wheel = s.add_circle(0., 5., 1., 1.);
-    s.add_revolute_joint(
-        frame, wheel, 0., 5., false, 0., 0., true, 2., 200., false, 0., 0., false,
-    );
-    for d in [-1., 1.] {
-        for offset in [-0.6, 0.6] {
-            let x = d * (2. + offset);
-            let leg = s.add_box(x, 3., 0.15, 2., 1.);
-            s.add_hinge_joint(frame, leg, x, 5.);
-            s.add_distance_joint(wheel, leg, offset, 5., x, 2.);
-        }
-    }
 }

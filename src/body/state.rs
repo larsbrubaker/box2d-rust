@@ -574,6 +574,8 @@ pub fn body_set_motion_locks(world: &mut World, body_id: BodyId, locks: MotionLo
         sync_body_flags(world, body_index);
 
         let body = &world.bodies[body_index as usize];
+        world.solver_sets[body.set_index as usize].body_sims[body.local_index as usize]
+            .inv_inertia = body.inverse_inertia();
         if body.set_index == AWAKE_SET {
             let state =
                 &mut world.solver_sets[AWAKE_SET as usize].body_states[body.local_index as usize];
@@ -715,3 +717,15 @@ pub fn body_enable_hit_events(world: &mut World, body_id: BodyId, flag: bool) {
         shape_id = shape.next_shape_id;
     }
 }
+
+pub fn body_set_fixed_rotation(world: &mut World, id: BodyId, flag: bool) {
+    let mut locks = body_get_motion_locks(world, id);
+    locks.angular_z = flag;
+    body_set_motion_locks(world, id, locks);
+}
+pub fn body_is_fixed_rotation(world: &World, id: BodyId) -> bool {
+    body_get_motion_locks(world, id).angular_z
+}
+
+pub use body_enable_sleep as body_enable_sleeping;
+pub use body_is_sleep_enabled as body_is_sleeping_enabled;

@@ -258,6 +258,7 @@ impl SimWorld {
         let mut mat = default_surface_material();
         mat.friction = friction;
         chain_def.materials = vec![mat];
+        chain_def.split_ghost_vertices();
         create_chain(&mut self.world, body_id, &chain_def);
     }
 }

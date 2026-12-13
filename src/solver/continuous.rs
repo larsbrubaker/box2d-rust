@@ -10,6 +10,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::body::{body_flags, make_relative_sweep};
+use crate::collision::ShapeGeometry;
 use crate::constants::{linear_slop, speculative_distance};
 use crate::core::NULL_INDEX;
 use crate::distance::{make_proxy, time_of_impact, Sweep, ToiInput};
@@ -20,6 +21,7 @@ use crate::math_functions::{
     offset_pos, rotate_vector, sub, to_relative_transform, transform_point, Aabb, Pos, Transform,
     Vec2,
 };
+use crate::math_functions::{add, dot, mul_sub, normalize};
 use crate::sensor::SensorHit;
 use crate::shape::{compute_shape_aabb, make_shape_distance_proxy, should_shapes_collide};
 use crate::solver_set::AWAKE_SET;
@@ -132,8 +134,21 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
 
             let core_distance = CORE_FRACTION * ctx.fast_min_extent;
 
-            if separation1 < 0.0
-                || (separation1 - separation2 < core_distance && separation2 > core_distance)
+            // A centroid behind this edge may still lie over a convex
+            // neighbor. In that case keep the vertex in the swept test.
+            let mut behind = separation1 < 0.;
+            if behind {
+                let g1 = transform_point(transform, chain_segment.ghost1);
+                let g2 = transform_point(transform, chain_segment.ghost2);
+                let e0 = normalize(sub(p1, g1));
+                let e2 = normalize(sub(g2, p2));
+                if (cross(e0, e) >= 0.01 && cross(sub(c1, p1), e0) >= 0.)
+                    || (cross(e, e2) >= 0.01 && cross(sub(c1, p2), e2) >= 0.)
+                {
+                    behind = false;
+                }
+            }
+            if behind || (separation1 - separation2 < core_distance && separation2 > core_distance)
             {
                 // Minimal clipping
                 return true;
@@ -172,7 +187,26 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
         if 0.0 < output.fraction && output.fraction < ctx.fraction {
             hit_fraction = output.fraction;
             did_hit = true;
-        } else if 0.0 == output.fraction {
+        }
+        if !did_hit
+            && output.fraction == 0.
+            && matches!(
+                fast_shape.geometry,
+                ShapeGeometry::Polygon(_) | ShapeGeometry::Capsule(_)
+            )
+        {
+            let centroid = crate::shape::get_shape_centroid(fast_shape);
+            let inset = 0.5 * crate::shape::compute_shape_extent(fast_shape, centroid).min_extent;
+            let mut core = input;
+            core.proxy_b = inset_proxy(&fast_shape.geometry, inset);
+            let result = time_of_impact(&core);
+            if result.fraction > 0. && result.fraction < ctx.fraction {
+                output = result;
+                hit_fraction = result.fraction;
+                did_hit = true;
+            }
+        }
+        if !did_hit && output.fraction == 0. {
             // fallback to TOI of a small circle around the fast shape centroid
             let centroid = crate::shape::get_shape_centroid(fast_shape);
             let extent = crate::shape::compute_shape_extent(fast_shape, centroid);
@@ -188,7 +222,7 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
         if let (true, true, Some(pre_solve_fcn)) = (
             did_hit,
             shape.enable_pre_solve_events || fast_shape.enable_pre_solve_events,
-            world.pre_solve_fcn,
+            world.pre_continuous_fcn,
         ) {
             let shape_id_a = ShapeId {
                 index1: shape.id + 1,
@@ -224,7 +258,7 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
 }
 
 /// Continuous collision of dynamic versus static. (b2SolveContinuous)
-pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32) {
+pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) {
     let fast_body_sim = world.solver_sets[AWAKE_SET as usize].body_sims[body_sim_index as usize];
     debug_assert!(fast_body_sim.flags & body_flags::IS_FAST != 0);
 
@@ -349,6 +383,14 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32) {
             sim.rotation0 = q;
             sim.center0 = sim.center;
 
+            sim.flags |= body_flags::HAD_TIME_OF_IMPACT;
+            // Undo gravity accumulated after the time of impact.
+            let lost = (1. - ctx.fraction) * dt;
+            let dv = crate::math_functions::mul_sv(-lost * sim.gravity_scale, world.gravity);
+            let state =
+                &mut world.solver_sets[AWAKE_SET as usize].body_states[body_sim_index as usize];
+            state.linear_velocity = crate::math_functions::add(state.linear_velocity, dv);
+            let sim = &world.solver_sets[AWAKE_SET as usize].body_sims[body_sim_index as usize];
             // Update body move event
             world.body_move_events[body_sim_index as usize].transform = sim.transform;
         }
@@ -449,4 +491,43 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32) {
             world.task_contexts[0].sensor_hits.push(hit);
         }
     }
+}
+
+/// Retry a sweep that started in overlap using an inset copy of the fast
+/// shape. Preserve the capsule axis and intersect each pair of offset faces.
+fn inset_proxy(geometry: &ShapeGeometry, inset: f32) -> crate::distance::ShapeProxy {
+    match geometry {
+        ShapeGeometry::Capsule(c) => {
+            make_proxy(&[c.center1, c.center2], (c.radius - inset).max(0.))
+        }
+        ShapeGeometry::Polygon(p) => {
+            let count = p.count as usize;
+            if inset <= p.radius {
+                return make_proxy(&p.vertices[..count], p.radius - inset);
+            }
+            let mut vertices = p.vertices;
+            for (i, v) in vertices[..count].iter_mut().enumerate() {
+                let n0 = p.normals[if i == 0 { count - 1 } else { i - 1 }];
+                let n1 = p.normals[i];
+                let scale = (inset - p.radius) / (1. + dot(n0, n1));
+                *v = mul_sub(*v, scale, add(n0, n1));
+            }
+            make_proxy(&vertices[..count], 0.)
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn inset_sweep_keeps_long_axis() {
+    let mut p = crate::geometry::make_box(5., 1.);
+    let core = inset_proxy(&ShapeGeometry::Polygon(p), 0.5);
+    assert_eq!(core.count, 4);
+    for v in &core.points[..4] {
+        assert_eq!((v.x.abs(), v.y.abs()), (4.5, 0.5));
+    }
+    p.radius = 0.75;
+    let core = inset_proxy(&ShapeGeometry::Polygon(p), 0.5);
+    assert_eq!(core.radius, 0.25);
+    assert_eq!(core.points[..4], p.vertices[..4]);
 }

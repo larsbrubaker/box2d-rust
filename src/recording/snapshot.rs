@@ -2,13 +2,9 @@
 // bounds-checked reader, and serialize/deserialize for the engine containers
 // (id pools, bitsets, the pair hash set, and the broad-phase trees).
 //
-// Format note: the C snapshot memcpys internal structs and gates loading on a
-// layout hash of their sizes — C refuses images from any other C build. The
-// Rust port keeps that design (snapshots are build-specific) but writes
-// fields explicitly in declaration order; the layout hash mixes Rust struct
-// sizes, so Rust images are only accepted by a matching Rust build. The
-// recording stream is versioned separately. The seed snapshot blob is
-// inherently implementation-specific on both sides.
+// Rust writes fixed-width fields explicitly. The same snapshot schema is
+// used on 32-bit WASM and 64-bit native targets. C copies native structs
+// directly, so its seed snapshots require a different decoder.
 //
 // SPDX-FileCopyrightText: 2026 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -25,7 +21,7 @@ pub const SNAP_MAGIC: u32 = 0x32534E42;
 
 /// Bump this if any serialized data structure changes. (B2_SNAP_VERSION —
 /// restarted at 1 for the Rust field-order format)
-pub const SNAP_VERSION: u32 = 2;
+pub const SNAP_VERSION: u32 = 3;
 
 /// Image was built with validation (debug assertions). (B2_SNAP_FLAG_VALIDATION)
 pub const SNAP_FLAG_VALIDATION: u32 = 0x1;
@@ -33,30 +29,23 @@ pub const SNAP_FLAG_VALIDATION: u32 = 0x1;
 /// (B2_SNAP_FLAG_DOUBLE_PRECISION)
 pub const SNAP_FLAG_DOUBLE_PRECISION: u32 = 0x2;
 
-/// Layout hash seeds from all serialized structs. Changing any struct size
-/// updates the hash and refuses older images, same role as C's
-/// b2ComputeLayoutHash over its memcpy'd structs.
+/// Fingerprint of the field-order format. Only wire constants participate.
+/// Bump SNAP_VERSION when changing the field list. Rust allocation and
+/// pointer sizes do not affect the bytes written by the serializers.
 pub fn compute_layout_hash() -> u32 {
-    let mut h: u32 = 2166136261;
-    let mut mix = |x: usize| {
-        h ^= x as u32;
-        h = h.wrapping_mul(16777619);
-    };
-    mix(std::mem::size_of::<crate::body::Body>());
-    mix(std::mem::size_of::<crate::body::BodySim>());
-    mix(std::mem::size_of::<crate::body::BodyState>());
-    mix(std::mem::size_of::<crate::shape::Shape>());
-    mix(std::mem::size_of::<crate::shape::ChainShape>());
-    mix(std::mem::size_of::<crate::contact::Contact>());
-    mix(std::mem::size_of::<crate::contact::ContactSim>());
-    mix(std::mem::size_of::<crate::joint::Joint>());
-    mix(std::mem::size_of::<crate::joint::JointSim>());
-    mix(std::mem::size_of::<crate::island::Island>());
-    mix(std::mem::size_of::<crate::island::IslandSim>());
-    mix(std::mem::size_of::<TreeNode>());
-    mix(std::mem::size_of::<crate::sensor::Sensor>());
-    mix(crate::constants::GRAPH_COLOR_COUNT as usize);
-    h
+    [
+        SNAP_MAGIC,
+        SNAP_VERSION,
+        crate::constants::GRAPH_COLOR_COUNT as u32,
+        crate::hull::MAX_POLYGON_VERTICES as u32,
+        if crate::core::is_double_precision() {
+            8
+        } else {
+            4
+        },
+    ]
+    .into_iter()
+    .fold(2166136261, |h, x| (h ^ x).wrapping_mul(16777619))
 }
 
 /// Snapshot image header. (b2SnapHeader)
@@ -127,7 +116,7 @@ impl<'a> SnapReader<'a> {
     }
 
     fn take(&mut self, n: usize) -> &'a [u8] {
-        if !self.ok || self.cursor + n > self.data.len() {
+        if !self.ok || n > self.data.len().saturating_sub(self.cursor) {
             self.ok = false;
             return &[];
         }
@@ -190,7 +179,7 @@ impl<'a> SnapReader<'a> {
     /// count cannot force a huge allocation. (b2SnapCheckCount)
     pub fn check_count(&mut self, count: i32, min_stream_bytes: usize) -> bool {
         if count < 0
-            || (count as usize) * min_stream_bytes
+            || (count as usize).saturating_mul(min_stream_bytes)
                 > self.data.len() - self.cursor.min(self.data.len())
         {
             self.ok = false;

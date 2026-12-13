@@ -46,11 +46,20 @@ pub fn get_chain_index(world: &World, chain_id: ChainId) -> i32 {
 }
 
 /// Create a chain shape: a sequence of chain segments attached to a body.
-/// The def must have at least 4 points. (b2CreateChain)
+/// Open chains require two ghost vertices. (b2CreateChain)
 pub fn create_chain(world: &mut World, body_id: BodyId, def: &ChainDef) -> ChainId {
     debug_assert!(def.internal_value == crate::core::SECRET_COOKIE);
-    debug_assert!(def.points.len() >= 4);
-    debug_assert!(def.materials.len() == 1 || def.materials.len() == def.points.len());
+    use crate::math_functions::is_valid_vec2;
+    if def.points.len() < if def.is_loop { 3 } else { 2 }
+        || (!def.is_loop && (!is_valid_vec2(def.ghost1) || !is_valid_vec2(def.ghost2)))
+        || !def.points.iter().copied().all(is_valid_vec2)
+    {
+        return ChainId::default();
+    }
+    let segment_count = def.points.len() - usize::from(!def.is_loop);
+    if def.materials.len() != 1 && def.materials.len() != segment_count {
+        return ChainId::default();
+    }
 
     debug_assert!(!world.locked);
     if world.locked {
@@ -69,7 +78,7 @@ pub fn create_chain(world: &mut World, body_id: BodyId, def: &ChainDef) -> Chain
             body_id: NULL_INDEX,
             next_chain_id: NULL_INDEX,
             shape_indices: Vec::new(),
-            materials: Vec::new(),
+
             generation: 0,
         });
     } else {
@@ -93,7 +102,6 @@ pub fn create_chain(world: &mut World, body_id: BodyId, def: &ChainDef) -> Chain
         chain_shape.body_id = world.bodies[body_index as usize].id;
         chain_shape.next_chain_id = head_chain_id;
         chain_shape.generation += 1;
-        chain_shape.materials = def.materials.clone();
     }
 
     world.bodies[body_index as usize].head_chain_id = chain_id;
@@ -118,79 +126,33 @@ pub fn create_chain(world: &mut World, body_id: BodyId, def: &ChainDef) -> Chain
         }
     };
 
-    let make_segment = |g1: usize, p1: usize, p2: usize, g2: usize| ChainSegment {
-        ghost1: points[g1],
-        segment: Segment {
-            point1: points[p1],
-            point2: points[p2],
-        },
-        ghost2: points[g2],
-        chain_id,
-    };
-
-    let mut shape_indices: Vec<i32>;
-
-    if def.is_loop {
-        shape_indices = Vec::with_capacity(n);
-
-        let mut prev_index = n - 1;
-        for i in 0..(n - 2) {
-            let chain_segment = make_segment(prev_index, i, i + 1, i + 2);
-            prev_index = i;
-
-            shape_def.material = material_for(i);
-            let shape_id = create_shape_internal(
-                world,
-                body_index,
-                transform,
-                &shape_def,
-                ShapeGeometry::ChainSegment(chain_segment),
-            );
-            shape_indices.push(shape_id);
-        }
-
-        {
-            let chain_segment = make_segment(n - 3, n - 2, n - 1, 0);
-            shape_def.material = material_for(n - 2);
-            let shape_id = create_shape_internal(
-                world,
-                body_index,
-                transform,
-                &shape_def,
-                ShapeGeometry::ChainSegment(chain_segment),
-            );
-            shape_indices.push(shape_id);
-        }
-
-        {
-            let chain_segment = make_segment(n - 2, n - 1, 0, 1);
-            shape_def.material = material_for(n - 1);
-            let shape_id = create_shape_internal(
-                world,
-                body_index,
-                transform,
-                &shape_def,
-                ShapeGeometry::ChainSegment(chain_segment),
-            );
-            shape_indices.push(shape_id);
-        }
-    } else {
-        shape_indices = Vec::with_capacity(n - 3);
-
-        for i in 0..(n - 3) {
-            let chain_segment = make_segment(i, i + 1, i + 2, i + 3);
-
-            // Material is associated with leading point of solid segment
-            shape_def.material = material_for(i + 1);
-            let shape_id = create_shape_internal(
-                world,
-                body_index,
-                transform,
-                &shape_def,
-                ShapeGeometry::ChainSegment(chain_segment),
-            );
-            shape_indices.push(shape_id);
-        }
+    let mut shape_indices = Vec::with_capacity(segment_count);
+    for i in 0..segment_count {
+        let segment = ChainSegment {
+            ghost1: if i == 0 && !def.is_loop {
+                def.ghost1
+            } else {
+                points[(i + n - 1) % n]
+            },
+            segment: Segment {
+                point1: points[i],
+                point2: points[(i + 1) % n],
+            },
+            ghost2: if i + 1 == segment_count && !def.is_loop {
+                def.ghost2
+            } else {
+                points[(i + 2) % n]
+            },
+            chain_id,
+        };
+        shape_def.material = material_for(i);
+        shape_indices.push(create_shape_internal(
+            world,
+            body_index,
+            transform,
+            &shape_def,
+            ShapeGeometry::ChainSegment(segment),
+        ));
     }
 
     world.chain_shapes[chain_id as usize].shape_indices = shape_indices;
@@ -255,7 +217,6 @@ pub fn destroy_chain(world: &mut World, chain_id: ChainId) {
     }
 
     // (b2FreeChainData)
-    world.chain_shapes[chain_index as usize].materials = Vec::new();
 
     // Return chain to free list.
     world.chain_id_pool.free_id(chain_index);
@@ -297,71 +258,68 @@ pub fn chain_get_segments(world: &World, chain_id: ChainId, capacity: usize) -> 
         .collect()
 }
 
-/// Get the number of chain surface materials: 1 (shared) or the segment
-/// count. (b2Chain_GetSurfaceMaterialCount)
-pub fn chain_get_surface_material_count(world: &World, chain_id: ChainId) -> i32 {
-    let chain_index = get_chain_index(world, chain_id);
-    world.chain_shapes[chain_index as usize].materials.len() as i32
-}
+/// Materials are stored on the segment shapes. Each segment can be
+/// edited independently even when the chain was created with one material.
+pub use chain_get_segment_count as chain_get_surface_material_count;
 
-/// Set a chain surface material, propagating it to the affected segment
-/// shape(s). (b2Chain_SetSurfaceMaterial)
 pub fn chain_set_surface_material(
     world: &mut World,
     chain_id: ChainId,
     material: SurfaceMaterial,
-    material_index: usize,
+    segment_index: usize,
 ) {
+    if world.locked {
+        return;
+    }
+    let index = get_chain_index(world, chain_id);
+    let Some(&id) = world.chain_shapes[index as usize]
+        .shape_indices
+        .get(segment_index)
+    else {
+        return;
+    };
     crate::recording::record_op(world, |rec, _| {
         crate::recording::write_chain_set_surface_material(
             rec,
             chain_id,
             material,
-            material_index as i32,
+            segment_index as i32,
         )
     });
-    debug_assert!(!world.locked);
-    if world.locked {
-        return;
-    }
+    world.shapes[id as usize].material = material;
+}
 
-    let chain_index = get_chain_index(world, chain_id);
-    debug_assert!(material_index < world.chain_shapes[chain_index as usize].materials.len());
-    world.chain_shapes[chain_index as usize].materials[material_index] = material;
-
-    let (material_count, count) = {
-        let chain = &world.chain_shapes[chain_index as usize];
-        (chain.materials.len(), chain.shape_indices.len())
-    };
-    debug_assert!(material_count == 1 || material_count == count);
-
-    if material_count == 1 {
-        for i in 0..count {
-            let shape_id = world.chain_shapes[chain_index as usize].shape_indices[i];
-            world.shapes[shape_id as usize].material = material;
-        }
-    } else {
-        let shape_id = world.chain_shapes[chain_index as usize].shape_indices[material_index];
-        world.shapes[shape_id as usize].material = material;
+pub fn chain_set_all_surface_materials(
+    world: &mut World,
+    chain_id: ChainId,
+    material: SurfaceMaterial,
+) {
+    for index in 0..chain_get_segment_count(world, chain_id) as usize {
+        chain_set_surface_material(world, chain_id, material, index);
     }
 }
 
-/// Get a chain surface material by segment index. (b2Chain_GetSurfaceMaterial)
 pub fn chain_get_surface_material(
     world: &World,
     chain_id: ChainId,
     segment_index: usize,
 ) -> SurfaceMaterial {
-    let chain_index = get_chain_index(world, chain_id);
-    let chain = &world.chain_shapes[chain_index as usize];
-    // C asserts against the segment count and indexes the material array
-    // directly; with a single shared material any index above 0 would read
-    // past the C allocation, so a shared material is returned for all
-    // segments here.
-    debug_assert!(segment_index < chain.shape_indices.len());
-    if chain.materials.len() == 1 {
-        chain.materials[0]
-    } else {
-        chain.materials[segment_index]
+    let index = get_chain_index(world, chain_id);
+    let id = world.chain_shapes[index as usize].shape_indices[segment_index];
+    world.shapes[id as usize].material
+}
+
+/// Convert coincident ghost points into convex corners on standalone edges.
+pub(super) fn fix_ghost_vertices(chain: &mut ChainSegment) {
+    use crate::math_functions::{distance_squared, normalize, right_perp, sub};
+    let a = chain.segment.point1;
+    let b = chain.segment.point2;
+    let slop = crate::constants::linear_slop();
+    let normal = right_perp(normalize(sub(b, a)));
+    if distance_squared(a, chain.ghost1) <= slop * slop {
+        chain.ghost1 = sub(a, normal);
+    }
+    if distance_squared(b, chain.ghost2) <= slop * slop {
+        chain.ghost2 = sub(b, normal);
     }
 }

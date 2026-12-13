@@ -2,9 +2,7 @@
 // coverage of the world query API (physics_world.c has no dedicated C tests
 // for the queries; the expectations below are derived from exact geometry).
 //
-// Not ported: TestWorldRecycle and TestSetWorkerCount exercise the global
-// world registry and the task system, neither of which exist in the
-// registry-less serial Rust port.
+// Rust worlds are owned values. Worker equivalence is tested in determinism_tests.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -457,4 +455,30 @@ fn explosion_applies_impulse() {
     world_explode(&mut world, &explosion_def);
     let far_v = body_get_linear_velocity(&world, far_id);
     assert_eq!(far_v.x, 0.0);
+}
+
+#[test]
+fn manifold_callback_can_reject_then_restore_a_contact() {
+    fn edit(_: ShapeId, _: ShapeId, m: &mut crate::collision::Manifold, count: u64) {
+        m.point_count = count as i32;
+    }
+    let mut world = World::new(&default_world_def());
+    let ground = create_body(&mut world, &default_body_def());
+    let mut shape = default_shape_def();
+    shape.enable_pre_solve_events = true;
+    create_polygon_shape(&mut world, ground, &shape, &make_box(4., 0.5));
+    let mut def = default_body_def();
+    def.type_ = BodyType::Dynamic;
+    def.position = to_pos(Vec2 { x: 0., y: 1. });
+    let b = create_body(&mut world, &def);
+    create_polygon_shape(&mut world, b, &shape, &make_square(0.5));
+    world_set_pre_solve_callbacks(&mut world, Some(edit), None, 0);
+    world_step(&mut world, 1. / 60., 4);
+    assert!(body_get_contact_data(&world, b, 1).is_empty());
+    world_set_pre_solve_callbacks(&mut world, Some(edit), None, 1);
+    world_step(&mut world, 1. / 60., 4);
+    assert_eq!(
+        body_get_contact_data(&world, b, 1)[0].manifold.point_count,
+        1
+    );
 }

@@ -46,6 +46,8 @@ jobs:
       - uses: taiki-e/install-action@wasm-pack
       - name: Build Box2D Studio
         working-directory: box2d-rust/demo/native
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128"
         run: wasm-pack build --target web --out-dir web/pkg --no-typescript
 
       - name: Upload artifact

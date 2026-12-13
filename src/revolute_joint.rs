@@ -2,7 +2,7 @@
 // the prepare/warm-start/solve simulation functions.
 //
 // Same conventions as distance_joint.rs: the world is passed explicitly,
-// B2_REC recording is not ported, sim functions copy body states out and back
+// sim functions copy body states out and back
 // writing only the fields the C guards with b2_dynamicFlag.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
@@ -273,6 +273,26 @@ pub fn revolute_joint_get_max_motor_torque(world: &World, joint_id: JointId) -> 
     joint.revolute().max_motor_torque
 }
 
+/// (b2RevoluteJoint_SetMaxSpringTorque)
+pub fn revolute_joint_set_max_spring_torque(world: &mut World, joint_id: JointId, torque: f32) {
+    crate::recording::record_op(world, |rec, _| {
+        crate::recording::write_joint_f32(
+            rec,
+            crate::recording::OP_REVOLUTE_SET_MAX_SPRING_TORQUE,
+            joint_id,
+            torque,
+        )
+    });
+    let joint = get_joint_sim_check_type(world, joint_id, JointType::Revolute);
+    joint.revolute_mut().max_spring_torque = max_float(0., torque);
+}
+
+/// (b2RevoluteJoint_GetMaxSpringTorque)
+pub fn revolute_joint_get_max_spring_torque(world: &World, joint_id: JointId) -> f32 {
+    let joint = get_joint_sim_check_type_ref(world, joint_id, JointType::Revolute);
+    joint.revolute().max_spring_torque
+}
+
 /// (b2GetRevoluteJointForce)
 pub fn get_revolute_joint_force(world: &World, base: &JointSim) -> Vec2 {
     mul_sv(world.inv_h, base.revolute().linear_impulse)
@@ -445,40 +465,42 @@ pub fn solve_revolute_joint(
     let q_b = mul_rot(state_b.delta_rotation, joint.frame_b.q);
     let rel_q = inv_mul_rot(q_a, q_b);
 
-    let fixed_rotation = i_a + i_b == 0.0;
-
-    // Solve spring.
+    let r_a = rotate_vector(state_a.delta_rotation, joint.frame_a.p);
+    let r_b = rotate_vector(state_b.delta_rotation, joint.frame_b.p);
+    let linear = sub(add(v_b, cross_sv(w_b, r_b)), add(v_a, cross_sv(w_a, r_a)));
+    let mut angular = w_b - w_a;
+    let mut axial = 0.;
+    let k = i_a + i_b;
+    let fixed_rotation = k == 0.;
     if joint.enable_spring && !fixed_rotation {
-        let joint_angle = rot_get_angle(rel_q);
-        let joint_angle_delta = unwind_angle(joint_angle - joint.target_angle);
-
-        let c = joint_angle_delta;
-        let bias = joint.spring_softness.bias_rate * c;
-        let mass_scale = joint.spring_softness.mass_scale;
-        let impulse_scale = joint.spring_softness.impulse_scale;
-
-        let c_dot = w_b - w_a;
-        let impulse =
-            -mass_scale * joint.axial_mass * (c_dot + bias) - impulse_scale * joint.spring_impulse;
-        joint.spring_impulse += impulse;
-
-        w_a -= i_a * impulse;
-        w_b += i_b * impulse;
+        let error = unwind_angle(rot_get_angle(rel_q) - joint.target_angle);
+        let soft = joint.spring_softness;
+        let bias = soft.bias_rate * error;
+        let max = context.h * joint.max_spring_torque;
+        let old = joint.spring_impulse;
+        let mut impulse =
+            -soft.mass_scale * joint.axial_mass * (angular + bias) - soft.impulse_scale * old;
+        let mut new = old + impulse;
+        if new < -max || max < new {
+            new = clamp_float(new, -max, max);
+            impulse = new - old;
+        }
+        joint.spring_impulse = new;
+        angular += k * impulse;
+        axial += impulse;
     }
-
-    // Solve motor constraint.
     if joint.enable_motor && !fixed_rotation {
-        let c_dot = w_b - w_a - joint.motor_speed;
-        let mut impulse = -joint.axial_mass * c_dot;
-        let old_impulse = joint.motor_impulse;
-        let max_impulse = context.h * joint.max_motor_torque;
-        joint.motor_impulse = clamp_float(joint.motor_impulse + impulse, -max_impulse, max_impulse);
-        impulse = joint.motor_impulse - old_impulse;
-
-        w_a -= i_a * impulse;
-        w_b += i_b * impulse;
+        let old = joint.motor_impulse;
+        let max = context.h * joint.max_motor_torque;
+        let impulse = clamp_float(
+            -joint.axial_mass * (angular - joint.motor_speed),
+            -max - old,
+            max - old,
+        );
+        joint.motor_impulse = old + impulse;
+        angular += k * impulse;
+        axial += impulse;
     }
-
     if joint.enable_limit && !fixed_rotation {
         let joint_angle = rot_get_angle(rel_q);
 
@@ -497,15 +519,15 @@ pub fn solve_revolute_joint(
                 impulse_scale = constraint_softness.impulse_scale;
             }
 
-            let c_dot = w_b - w_a;
-            let old_impulse = joint.lower_impulse;
-            let mut impulse =
-                -mass_scale * joint.axial_mass * (c_dot + bias) - impulse_scale * old_impulse;
-            joint.lower_impulse = max_float(old_impulse + impulse, 0.0);
-            impulse = joint.lower_impulse - old_impulse;
-
-            w_a -= i_a * impulse;
-            w_b += i_b * impulse;
+            let c_dot = angular;
+            let old = joint.lower_impulse;
+            let impulse = max_float(
+                -mass_scale * joint.axial_mass * (c_dot + bias) - impulse_scale * old,
+                -old,
+            );
+            joint.lower_impulse = old + impulse;
+            angular += k * impulse;
+            axial += impulse;
         }
 
         // Upper limit
@@ -527,16 +549,14 @@ pub fn solve_revolute_joint(
             }
 
             // sign flipped on Cdot
-            let c_dot = w_a - w_b;
-            let old_impulse = joint.upper_impulse;
-            let mut impulse =
-                -mass_scale * joint.axial_mass * (c_dot + bias) - impulse_scale * old_impulse;
-            joint.upper_impulse = max_float(old_impulse + impulse, 0.0);
-            impulse = joint.upper_impulse - old_impulse;
-
-            // sign flipped on applied impulse
-            w_a += i_a * impulse;
-            w_b -= i_b * impulse;
+            let c_dot = -angular;
+            let old = joint.upper_impulse;
+            let impulse = max_float(
+                -mass_scale * joint.axial_mass * (c_dot + bias) - impulse_scale * old,
+                -old,
+            );
+            joint.upper_impulse = old + impulse;
+            axial -= impulse;
         }
     }
 
@@ -548,11 +568,7 @@ pub fn solve_revolute_joint(
         //     [  -r1y*iA*r1x-r2y*iB*r2x, mA+r1x^2*iA+mB+r2x^2*iB]
 
         // current anchors
-        let r_a = rotate_vector(state_a.delta_rotation, joint.frame_a.p);
-        let r_b = rotate_vector(state_b.delta_rotation, joint.frame_b.p);
-
-        let c_dot = sub(add(v_b, cross_sv(w_b, r_b)), add(v_a, cross_sv(w_a, r_a)));
-
+        let c_dot = mul_add(linear, axial, add(cross_sv(i_a, r_a), cross_sv(i_b, r_b)));
         let mut bias = VEC2_ZERO;
         let mut mass_scale = 1.0;
         let mut impulse_scale = 0.0;
@@ -581,9 +597,9 @@ pub fn solve_revolute_joint(
         joint.linear_impulse.y += impulse.y;
 
         v_a = mul_sub(v_a, m_a, impulse);
-        w_a -= i_a * cross(r_a, impulse);
+        w_a -= i_a * (cross(r_a, impulse) + axial);
         v_b = mul_add(v_b, m_b, impulse);
-        w_b += i_b * cross(r_b, impulse);
+        w_b += i_b * (cross(r_b, impulse) + axial);
     }
 
     if state_a.flags & body_flags::DYNAMIC_FLAG != 0 {
@@ -661,3 +677,24 @@ pub fn draw_revolute_joint(
     draw.draw_line(frame_a.p, frame_b.p, color);
     draw.draw_line(transform_b.p, frame_b.p, color);
 }
+
+/// Relative angular speed in radians per second, independent of the motor target.
+pub fn revolute_joint_get_current_speed(world: &World, joint_id: JointId) -> f32 {
+    let joint = get_joint_sim_check_type_ref(world, joint_id, JointType::Revolute);
+    let speed = |index: i32| {
+        let body = &world.bodies[index as usize];
+        if body.set_index == AWAKE_SET {
+            world.solver_sets[AWAKE_SET as usize].body_states[body.local_index as usize]
+                .angular_velocity
+        } else {
+            0.
+        }
+    };
+    speed(joint.body_id_b) - speed(joint.body_id_a)
+}
+
+// Keep the previous public spellings available to existing callers.
+pub use revolute_joint_get_angle as revolute_joint_get_current_angle;
+pub use revolute_joint_get_motor_speed as revolute_joint_get_target_motor_speed;
+pub use revolute_joint_get_motor_torque as revolute_joint_get_current_motor_torque;
+pub use revolute_joint_set_motor_speed as revolute_joint_set_target_motor_speed;

@@ -390,8 +390,7 @@ pub fn world_get_counters(world: &World) -> Counters {
     let kinematic_tree = &world.broad_phase.trees[BodyType::Kinematic as usize];
     s.tree_height = max_int(dynamic_tree.height(), kinematic_tree.height());
 
-    // stack_used, byte_count, and task_count stay zero: no arena allocator,
-    // no global allocation tracking, no task system in the serial port.
+    s.task_count = world.task_count;
 
     for ctx in &world.task_contexts[..world.worker_count as usize] {
         s.recycled_contact_count += ctx.recycled_contact_count;
@@ -456,7 +455,23 @@ pub fn world_set_custom_filter_callback(
 /// Register the pre-solve callback. This is optional.
 /// (b2World_SetPreSolveCallback)
 pub fn world_set_pre_solve_callback(world: &mut World, fcn: Option<PreSolveFcn>, context: u64) {
+    world.manifold_pre_solve_fcn = None;
+    world.pre_continuous_fcn = fcn;
     world.pre_solve_fcn = fcn;
+    world.pre_solve_context = context;
+}
+
+/// Install independent manifold editing and continuous-hit callbacks.
+/// Replaces the legacy shared boolean pre-solve callback.
+pub fn world_set_pre_solve_callbacks(
+    world: &mut World,
+    discrete: Option<super::ManifoldPreSolveFcn>,
+    continuous: Option<super::PreContinuousFcn>,
+    context: u64,
+) {
+    world.pre_solve_fcn = None;
+    world.manifold_pre_solve_fcn = discrete;
+    world.pre_continuous_fcn = continuous;
     world.pre_solve_context = context;
 }
 
@@ -650,4 +665,57 @@ pub fn world_enable_speculative(world: &mut World, flag: bool) {
         )
     });
     world.enable_speculative = flag;
+}
+
+/// Force four-wide contact blocks or restore automatic CPU selection.
+pub fn world_enable_sse2_fallback(world: &mut World, flag: bool) {
+    if !world.locked {
+        world.simd_width = if flag {
+            4
+        } else {
+            crate::core::get_simd_width()
+        };
+    }
+}
+
+pub fn world_set_restitution_iterations(world: &mut World, iterations: i32) {
+    if world.locked {
+        return;
+    }
+    use crate::recording::*;
+    record_op(world, |rec, id| {
+        rec.begin_record(OP_WORLD_SET_RESTITUTION_ITERATIONS);
+        rec_w_worldid(&mut rec.buffer, id);
+        rec_w_i32(&mut rec.buffer, iterations);
+        rec.end_record();
+    });
+    world.restitution_iterations =
+        iterations.clamp(0, crate::constants::MAX_RESTITUTION_ITERATIONS);
+}
+pub fn world_get_restitution_iterations(world: &World) -> i32 {
+    world.restitution_iterations
+}
+pub fn world_enable_restitution_propagation(world: &mut World, flag: bool) {
+    if world.locked {
+        return;
+    }
+    use crate::recording::*;
+    record_op(world, |rec, id| {
+        write_world_bool(rec, OP_WORLD_ENABLE_RESTITUTION_PROPAGATION, id, flag)
+    });
+    world.enable_restitution_propagation = flag;
+}
+pub fn world_is_restitution_propagation_enabled(world: &World) -> bool {
+    world.enable_restitution_propagation
+}
+
+pub use world_get_maximum_linear_speed as world_get_max_linear_speed;
+pub use world_set_maximum_linear_speed as world_set_max_linear_speed;
+/// Return hertz, damping ratio and maximum push speed.
+pub fn world_get_contact_tuning(world: &World) -> (f32, f32, f32) {
+    (
+        world.contact_hertz,
+        world.contact_damping_ratio,
+        world.contact_speed,
+    )
 }

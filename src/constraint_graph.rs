@@ -57,6 +57,17 @@ impl ConstraintGraph {
 
         let body_capacity = max_int(capacity.static_body_count + capacity.dynamic_body_count, 16);
 
+        // Dynamic constraints fill from the front, static ones from the back.
+        // Weight the first colors in each direction most heavily.
+        let share = |total: i32, count: i32, index: i32| -> usize {
+            if index >= count {
+                return 0;
+            }
+            let total = total.max(0) as i64;
+            (total * (count - index) as i64 / (count * (count + 1) / 2) as i64) as usize
+        };
+        let static_count = capacity.contact_count / 8;
+        let dynamic_count = capacity.contact_count - static_count;
         let mut colors = Vec::with_capacity(GRAPH_COLOR_COUNT as usize);
         // Initialize graph color bit set. No bitset for overflow color.
         for i in 0..GRAPH_COLOR_COUNT {
@@ -64,7 +75,13 @@ impl ConstraintGraph {
             if i < OVERFLOW_INDEX {
                 color.body_set = BitSet::new(body_capacity as u32);
                 color.body_set.set_bit_count_and_clear(body_capacity as u32);
-                color.contact_sims.reserve(16);
+                let reserve = share(dynamic_count, DYNAMIC_COLOR_COUNT / 2, i)
+                    + share(
+                        static_count,
+                        GRAPH_COLOR_COUNT - DYNAMIC_COLOR_COUNT,
+                        OVERFLOW_INDEX - 1 - i,
+                    );
+                color.contact_sims.reserve(reserve.max(16));
             }
             colors.push(color);
         }

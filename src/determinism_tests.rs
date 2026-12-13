@@ -1,13 +1,9 @@
-// FallingHinges oracle from upstream 617d32a (tunable CCD and fast-body recycling).
+// FallingHinges oracle from upstream 1b7aa84.
 // Port of test_determinism.c + the shared FallingHinges harness
 // (shared/determinism.c). This is the acceptance test for cross-platform
 // determinism: 80 hinged boxes fall, settle, and sleep; the step on which
 // they all sleep and a djb2 hash over every final body transform must match
 // the C reference bit-for-bit.
-//
-// C's MultithreadingTest re-runs the scene across worker counts to prove the
-// multithreaded solver is deterministic; the Rust port is serial, so a single
-// run against the expected values is the complete equivalent.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -159,14 +155,14 @@ fn update_falling_hinges(world: &World, data: &mut FallingHingeData) -> bool {
 }
 
 #[cfg(feature = "double-precision")]
-const EXPECTED_SLEEP_STEP: i32 = 222;
+const EXPECTED_SLEEP_STEP: i32 = 337;
 #[cfg(feature = "double-precision")]
-const EXPECTED_HASH: u32 = 0xE7586745;
+const EXPECTED_HASH: u32 = 0x7FCA93B8;
 
 #[cfg(not(feature = "double-precision"))]
-const EXPECTED_SLEEP_STEP: i32 = 274;
+const EXPECTED_SLEEP_STEP: i32 = 299;
 #[cfg(not(feature = "double-precision"))]
-const EXPECTED_HASH: u32 = 0xE86690F4;
+const EXPECTED_HASH: u32 = 0x465F3DF4;
 
 // (test_determinism.c SingleMultithreadingTest, serial)
 #[test]
@@ -194,4 +190,118 @@ fn falling_hinges() {
 
     assert_eq!(data.sleep_step, EXPECTED_SLEEP_STEP);
     assert_eq!(data.hash, EXPECTED_HASH);
+}
+
+#[test]
+fn contact_width_parity() {
+    use crate::recording::hash_world_state_deep;
+    use crate::world::world_enable_sse2_fallback;
+    let mut four = World::new(&default_world_def());
+    let mut eight = World::new(&default_world_def());
+    world_enable_sse2_fallback(&mut four, true);
+    assert_eq!(four.simd_width, 4);
+    // Run portable eight-wide math in test builds even on ARM.
+    eight.simd_width = 8;
+    create_falling_hinges(&mut four);
+    create_falling_hinges(&mut eight);
+    for step in 0..300 {
+        world_step(&mut four, 1. / 60., 4);
+        world_step(&mut eight, 1. / 60., 4);
+        assert_eq!(
+            hash_world_state_deep(&four),
+            hash_world_state_deep(&eight),
+            "step {step}"
+        );
+    }
+    world_enable_sse2_fallback(&mut four, false);
+    assert_eq!(four.simd_width, crate::core::get_simd_width());
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn staged_workers_match_serial() {
+    use crate::recording::hash_world_state_deep;
+    use crate::world::{world_begin_step, world_continue_step, world_get_counters, StepStage};
+    let build = |workers| {
+        let mut def = default_world_def();
+        def.worker_count = workers;
+        let mut world = World::new(&def);
+        let shape = make_square(0.5);
+        let sd = default_shape_def();
+        let mut bd = default_body_def();
+        bd.type_ = BodyType::Dynamic;
+        for i in 0..4224 {
+            bd.position = to_pos(Vec2 {
+                x: (i % 64) as f32 * 0.99,
+                y: (i / 64) as f32 * 0.99,
+            });
+            let b = create_body(&mut world, &bd);
+            create_polygon_shape(&mut world, b, &sd, &shape);
+        }
+        world
+    };
+    let mut serial = build(1);
+    let mut parallel = build(4);
+    for i in 0..3 {
+        world_step(&mut serial, 1. / 60., 2);
+        {
+            let mut step = world_begin_step(&mut parallel, 1. / 60., 2).unwrap();
+            assert_eq!(step.stage(), StepStage::Pairs);
+            assert!(world_continue_step(&mut step));
+            assert_eq!(step.stage(), StepStage::Collide);
+            if i != 1 {
+                while world_continue_step(&mut step) {}
+                assert_eq!(step.stage(), StepStage::Done);
+            }
+        }
+        assert!(!parallel.locked);
+        assert!(world_get_counters(&parallel).task_count > 20);
+        assert_eq!(
+            hash_world_state_deep(&serial),
+            hash_world_state_deep(&parallel)
+        );
+    }
+}
+
+#[test]
+fn parallel_joint_colors_match_serial() {
+    use crate::recording::hash_world_state_deep;
+    let build = |workers| {
+        let mut def = default_world_def();
+        def.worker_count = workers;
+        let mut world = World::new(&def);
+        let ground = create_body(&mut world, &default_body_def());
+        let mut joint = default_revolute_joint_def();
+        joint.base.body_id_a = ground;
+        joint.base.local_frame_b.p = Vec2 { x: 0.5, y: 0. };
+        let mut bd = default_body_def();
+        bd.type_ = BodyType::Dynamic;
+        for i in 0..1100 {
+            let p = Vec2 {
+                x: 2. * i as f32,
+                y: 0.,
+            };
+            bd.position = to_pos(p);
+            let body = create_body(&mut world, &bd);
+            create_polygon_shape(&mut world, body, &default_shape_def(), &make_square(0.25));
+            joint.base.body_id_b = body;
+            joint.base.local_frame_a.p = Vec2 {
+                x: p.x + 0.5,
+                y: 0.,
+            };
+            create_revolute_joint(&mut world, &joint);
+        }
+        world
+    };
+    let mut serial = build(1);
+    let mut parallel = build(4);
+    for _ in 0..3 {
+        world_step(&mut serial, 1. / 60., 2);
+        world_step(&mut parallel, 1. / 60., 2);
+        assert!(parallel.task_count >= 12);
+        assert_eq!(
+            hash_world_state_deep(&serial),
+            hash_world_state_deep(&parallel)
+        );
+    }
 }

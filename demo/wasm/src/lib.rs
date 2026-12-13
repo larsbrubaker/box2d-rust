@@ -51,10 +51,13 @@ pub fn polygon_points(sides: u32, radius: f32, angle: f32, cx: f32, cy: f32) -> 
 // Geometry category: Convex Hull (sample_geometry.cpp).
 
 mod collision_queries;
+mod dynamic_mover;
 mod dynamic_tree_demo;
+pub use dynamic_mover::DynamicMover;
 mod geometry_demo;
 mod interact;
 mod replay;
+pub use replay::SimPlayer;
 mod sim;
 
 pub use collision_queries::*;

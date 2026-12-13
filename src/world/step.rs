@@ -20,12 +20,42 @@ use crate::types::BodyType;
 /// Simulate a world for one time step. (b2World_Step — takes &mut World; the
 /// C resolves the world from an id)
 pub fn world_step(world: &mut World, time_step: f32, sub_step_count: i32) {
+    if let Some(mut step) = world_begin_step(world, time_step, sub_step_count) {
+        while world_continue_step(&mut step) {}
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepStage {
+    Pairs,
+    Collide,
+    Solve,
+    Sensors,
+    Done,
+}
+
+/// A simulation step owned by the host. The exclusive borrow prevents world
+/// mutation between batches. Dropping early drains pending work so event
+/// buffers and recording boundaries remain valid.
+#[must_use]
+pub struct WorldStep<'a> {
+    world: &'a mut World,
+    start: crate::timer::Ticks,
+    context: StepContext,
+    stage: StepStage,
+}
+
+pub fn world_begin_step(
+    world: &mut World,
+    time_step: f32,
+    sub_step_count: i32,
+) -> Option<WorldStep<'_>> {
     debug_assert!(is_valid_float(time_step));
     debug_assert!(0 < sub_step_count);
 
     debug_assert!(!world.locked);
     if world.locked {
-        return;
+        return None;
     }
 
     // (B2_REC(world, Step, ...))
@@ -74,13 +104,7 @@ pub fn world_step(world: &mut World, time_step: f32, sub_step_count: i32) {
         c.contact_count = crate::math_functions::max_int(c.contact_count, total_contact_count);
     }
 
-    // Update collision pairs and create contacts
-    {
-        let pair_ticks = get_ticks();
-        update_broad_phase_pairs(world);
-        world.profile.pairs = get_milliseconds(pair_ticks);
-    }
-
+    world.task_count = 0;
     let sub_step_count = crate::math_functions::max_int(1, sub_step_count);
     let mut context = StepContext {
         dt: time_step,
@@ -108,43 +132,82 @@ pub fn world_step(world: &mut World, time_step: f32, sub_step_count: i32) {
         make_soft(2.0 * contact_hertz, world.contact_damping_ratio, context.h);
 
     context.restitution_threshold = world.restitution_threshold;
+    context.enable_restitution_propagation = world.enable_restitution_propagation;
     context.max_linear_velocity = world.max_linear_speed;
     context.contact_speed = world.contact_speed;
     context.enable_warm_starting = world.enable_warm_starting;
 
-    // Narrow phase: update contacts
-    {
-        let collide_ticks = get_ticks();
-        collide(world, &context);
-        world.profile.collide = get_milliseconds(collide_ticks);
+    Some(WorldStep {
+        world,
+        start: step_ticks,
+        context,
+        stage: StepStage::Pairs,
+    })
+}
+
+/// Execute the pending stage. Returns true while further work remains.
+pub fn world_continue_step(step: &mut WorldStep<'_>) -> bool {
+    let world = &mut *step.world;
+    let ticks = get_ticks();
+    step.stage = match step.stage {
+        StepStage::Pairs => {
+            update_broad_phase_pairs(world);
+            world.profile.pairs = get_milliseconds(ticks);
+            StepStage::Collide
+        }
+        StepStage::Collide => {
+            collide(world, &step.context);
+            world.profile.collide = get_milliseconds(ticks);
+            if step.context.dt > 0. {
+                StepStage::Solve
+            } else {
+                StepStage::Sensors
+            }
+        }
+        StepStage::Solve => {
+            solve(world, &step.context);
+            world.profile.solve = get_milliseconds(ticks);
+            StepStage::Sensors
+        }
+        StepStage::Sensors => {
+            overlap_sensors(world);
+            world.profile.sensors = get_milliseconds(ticks);
+            step.finish();
+            StepStage::Done
+        }
+        StepStage::Done => return false,
+    };
+    step.stage != StepStage::Done
+}
+
+impl WorldStep<'_> {
+    pub fn stage(&self) -> StepStage {
+        self.stage
     }
+    fn finish(&mut self) {
+        let world = &mut *self.world;
+        world.profile.step = get_milliseconds(self.start);
 
-    // Integrate velocities, solve velocity constraints, and integrate
-    // positions.
-    if time_step > 0.0 {
-        let solve_ticks = get_ticks();
-        solve(world, &context);
-        world.profile.solve = get_milliseconds(solve_ticks);
+        world.locked = false;
+
+        // Swap end event array buffers
+        world.end_event_array_index = 1 - world.end_event_array_index;
+        world.sensor_end_events[world.end_event_array_index as usize].clear();
+        world.contact_end_events[world.end_event_array_index as usize].clear();
+
+        // Per-step StateHash + bounds growth for an active recording session.
+        crate::recording::record_step_end(world);
     }
+}
 
-    // Update sensors
-    {
-        let sensor_ticks = get_ticks();
-        overlap_sensors(world);
-        world.profile.sensors = get_milliseconds(sensor_ticks);
+impl Drop for WorldStep<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.world.locked = false;
+            return;
+        }
+        while world_continue_step(self) {}
     }
-
-    world.profile.step = get_milliseconds(step_ticks);
-
-    world.locked = false;
-
-    // Swap end event array buffers
-    world.end_event_array_index = 1 - world.end_event_array_index;
-    world.sensor_end_events[world.end_event_array_index as usize].clear();
-    world.contact_end_events[world.end_event_array_index as usize].clear();
-
-    // Per-step StateHash + bounds growth for an active recording session.
-    crate::recording::record_step_end(world);
 }
 
 #[cfg(test)]

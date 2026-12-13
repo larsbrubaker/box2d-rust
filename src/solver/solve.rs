@@ -1,16 +1,10 @@
-// The solve driver from solver.c: b2Solve with the b2SolverTask stage
-// sequence run serially.
-//
-// The C partitions each stage into blocks claimed by workers via atomic CAS;
-// with one worker every stage is a single full-range block, so the sync
-// machinery (b2SolverStage/b2SyncBlock/atomicSyncBits) disappears and the
-// orchestrator loop in b2SolverTask becomes plain loops here. The stage
-// order, the overflow-before-colors ordering, and the ascending color order
-// are preserved exactly — they determine the float accumulation order.
+// The solver preserves overflow-before-colors and ascending color order.
+// Within each color, scoped workers process independent joint and contact
+// blocks. Commit velocity writes before beginning the next color.
 //
 // Per-color contact constraints live in local Vecs (the C uses arena scratch
 // hung off b2GraphColor / b2StepContext). The graph colors run the wide (SIMD)
-// kernels four contacts at a time, stored in blocks of SIMD_WIDTH; the overflow
+// kernels one block at a time, stored in blocks of SIMD_WIDTH; the overflow
 // color keeps the scalar kernels. This mirrors the C dispatch in solver.c,
 // where colored blocks route to b2*ContactsTask and the overflow color routes
 // to b2*Contacts_Overflow.
@@ -23,13 +17,13 @@
 #![allow(clippy::needless_range_loop)]
 
 use super::integrate::{finalize_bodies, integrate_positions, integrate_velocities};
+use super::wide_kernels::{
+    parallel::{joints, Pass, Writes},
+    prepare_contacts_wide, store_impulses_wide, wide_block_count, ContactConstraintWide,
+};
 use super::StepContext;
 use crate::constraint_graph::OVERFLOW_INDEX;
 use crate::contact::contact_flags;
-use crate::contact_solver::wide_kernels::{
-    apply_restitution_wide, prepare_contacts_wide, solve_contacts_wide, store_impulses_wide,
-    warm_start_contacts_wide, wide_block_count, ContactConstraintWide,
-};
 use crate::contact_solver::{
     apply_restitution, prepare_contacts, solve_contacts, store_impulses, warm_start_contacts,
     ContactConstraint,
@@ -62,6 +56,7 @@ fn prepare_color_joints(world: &mut World, color_index: i32, context: &StepConte
 }
 
 /// Solve with graph coloring. (b2Solve)
+#[inline(always)]
 pub fn solve(world: &mut World, context: &StepContext) {
     // Only count steps that advance the simulation
     world.step_index += 1;
@@ -109,7 +104,7 @@ pub fn solve(world: &mut World, context: &StepContext) {
 
     // Split an awake island. The C enqueues b2SplitIslandTask to run
     // concurrently with the constraint solve and finishes it before body
-    // finalization; the serial port runs it inline here. Timing still goes to
+    // finalization; the driver runs it inline here. Timing still goes to
     // split_islands (b2SplitIslandTask) and is also nested in solver_setup
     // when the split runs synchronously during setup.
     if world.split_island_id != NULL_INDEX {
@@ -180,6 +175,10 @@ pub fn solve(world: &mut World, context: &StepContext) {
 
     world.profile.prepare_constraints += get_milliseconds_and_reset(&mut ticks);
 
+    let mut buffers: Vec<_> = (1..=world.worker_count)
+        .filter(|_| world.worker_count > 1)
+        .map(|_| Writes::default())
+        .collect();
     // === Sub-step loop ===
     let sub_step_count = context.sub_step_count;
     for _sub_step_index in 0..sub_step_count {
@@ -201,10 +200,18 @@ pub fn solve(world: &mut World, context: &StepContext) {
             warm_start_contacts(&mut overflow_constraints, states);
 
             for color_index in 0..OVERFLOW_INDEX as usize {
-                for joint in graph.colors[color_index].joint_sims.iter_mut() {
-                    warm_start_joint(joint, states);
-                }
-                warm_start_contacts_wide(&mut wide_constraints[color_index], states);
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    warm_start_joint,
+                );
+                world_parts.task_count += Pass::Warm.execute(
+                    &mut wide_constraints[color_index],
+                    states,
+                    context,
+                    &mut buffers,
+                );
             }
         }
         world.profile.warm_start += get_milliseconds_and_reset(&mut ticks);
@@ -226,9 +233,13 @@ pub fn solve(world: &mut World, context: &StepContext) {
             solve_contacts(&mut overflow_constraints, states, context, use_bias);
 
             for color_index in 0..OVERFLOW_INDEX as usize {
-                for joint in graph.colors[color_index].joint_sims.iter_mut() {
-                    solve_joint(joint, context, states, use_bias);
-
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    |j, s| solve_joint(j, context, s, use_bias),
+                );
+                for joint in &graph.colors[color_index].joint_sims {
                     if (joint.force_threshold < f32::MAX || joint.torque_threshold < f32::MAX)
                         && !joint_state_bit_set.get_bit(joint.joint_id as u32)
                     {
@@ -242,11 +253,11 @@ pub fn solve(world: &mut World, context: &StepContext) {
                         }
                     }
                 }
-                solve_contacts_wide(
+                world_parts.task_count += Pass::Solve(use_bias).execute(
                     &mut wide_constraints[color_index],
                     states,
                     context,
-                    use_bias,
+                    &mut buffers,
                 );
             }
         }
@@ -269,14 +280,17 @@ pub fn solve(world: &mut World, context: &StepContext) {
             solve_contacts(&mut overflow_constraints, states, context, use_bias);
 
             for color_index in 0..OVERFLOW_INDEX as usize {
-                for joint in graph.colors[color_index].joint_sims.iter_mut() {
-                    solve_joint(joint, context, states, use_bias);
-                }
-                solve_contacts_wide(
+                world_parts.task_count += joints(
+                    &mut graph.colors[color_index].joint_sims,
+                    states,
+                    &mut buffers,
+                    |j, s| solve_joint(j, context, s, use_bias),
+                );
+                world_parts.task_count += Pass::Solve(use_bias).execute(
                     &mut wide_constraints[color_index],
                     states,
                     context,
-                    use_bias,
+                    &mut buffers,
                 );
             }
         }
@@ -288,9 +302,20 @@ pub fn solve(world: &mut World, context: &StepContext) {
         let world_parts = &mut *world;
         let states = &mut world_parts.solver_sets[AWAKE_SET as usize].body_states;
 
-        apply_restitution(&mut overflow_constraints, states, context);
-        for color_index in 0..OVERFLOW_INDEX as usize {
-            apply_restitution_wide(&mut wide_constraints[color_index], states, context);
+        if world_parts.restitution_iterations > 0
+            && (overflow_constraints.iter().any(|c| c.restitution > 0.)
+                || wide_constraints
+                    .iter()
+                    .flatten()
+                    .any(|c| !c.restitution.all_zero()))
+        {
+            for _ in 0..world_parts.restitution_iterations {
+                apply_restitution(&mut overflow_constraints, states, context);
+                for color in &mut wide_constraints {
+                    world_parts.task_count +=
+                        Pass::Restitution.execute(color, states, context, &mut buffers);
+                }
+            }
         }
     }
     world.profile.apply_restitution += get_milliseconds_and_reset(&mut ticks);
@@ -338,7 +363,7 @@ pub fn solve(world: &mut World, context: &StepContext) {
     }
     world.profile.store_impulses += get_milliseconds_and_reset(&mut ticks);
 
-    // Finish island split (already done inline above in the serial port).
+    // Finish island split (already done inline above in the driver).
     world.profile.constraints = get_milliseconds_and_reset(&mut constraint_ticks);
 
     // === Finalize bodies ===
@@ -568,12 +593,12 @@ pub fn solve(world: &mut World, context: &StepContext) {
         // Fast bullet bodies. Note: a bullet body may be moving slow.
         // (b2BulletBodyTask)
         for &sim_index in &bullet_bodies {
-            super::continuous::solve_continuous(world, sim_index);
+            super::continuous::solve_continuous(world, sim_index, context.dt);
         }
 
         // Serially enlarge broad-phase proxies for bullet shapes.
         // This loop has non-deterministic order in C but it shouldn't affect
-        // the result; the serial port follows the bullet array order.
+        // the result; the driver follows the bullet array order.
         for &sim_index in &bullet_bodies {
             let (body_id, enlarge) = {
                 let bullet_body_sim =

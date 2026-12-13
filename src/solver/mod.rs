@@ -1,9 +1,8 @@
 // Solver module: b2Softness/b2MakeSoft and the step context from solver.h.
-// The solver stages land in the solver bring-up commit.
 //
 // The C b2StepContext carries multithreading scratch (solver stages, sync
 // blocks, atomics, per-color wide-constraint arrays and interior pointers to
-// world data). The single-threaded port keeps only the step parameters here;
+// world data). The Rust driver keeps only the step parameters here;
 // solver scratch is owned locally by the solve pass and world data is passed
 // as separate arguments to avoid aliasing &mut World.
 //
@@ -59,7 +58,7 @@ pub fn make_soft(hertz: f32, zeta: f32, h: f32) -> Softness {
 }
 
 /// Context for a time step. Recreated each time step. (b2StepContext — step
-/// parameters only; see the module header for what the serial port drops)
+/// parameters only; see the module header for scratch ownership)
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StepContext {
     /// time step
@@ -78,6 +77,7 @@ pub struct StepContext {
     pub static_softness: Softness,
 
     pub restitution_threshold: f32,
+    pub enable_restitution_propagation: bool,
     pub max_linear_velocity: f32,
 
     /// Copied from World::contact_speed (the C reads it through
@@ -91,4 +91,24 @@ mod continuous;
 mod integrate;
 mod solve;
 
-pub use solve::*;
+use crate::contact_solver::wide_kernels;
+#[cfg(any(target_arch = "x86_64", test))]
+mod eight;
+
+/// Dispatch once per step. Keep the eight-lane code out of non-x86 binaries.
+pub fn solve(world: &mut crate::world::World, context: &StepContext) {
+    #[cfg(target_arch = "x86_64")]
+    if world.simd_width == 8 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: detection includes support for saving AVX registers on this OS.
+        unsafe {
+            eight::avx2(world, context);
+        }
+        return;
+    }
+    #[cfg(all(test, not(target_arch = "x86_64")))]
+    if world.simd_width == 8 {
+        eight::driver::solve(world, context);
+        return;
+    }
+    solve::solve(world, context);
+}

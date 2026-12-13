@@ -19,6 +19,7 @@ use crate::distance_joint::{
     warm_start_distance_joint,
 };
 use crate::math_functions::{abs_float, add, length, min_float, Vec2, VEC2_ZERO};
+use crate::motion_lock_joint::*;
 use crate::motor_joint::{
     get_motor_joint_force, get_motor_joint_torque, prepare_motor_joint, solve_motor_joint,
     warm_start_motor_joint,
@@ -41,6 +42,7 @@ use crate::wheel_joint::{
     warm_start_wheel_joint,
 };
 use crate::world::World;
+use crate::{mover_joint::*, pogo_joint::*};
 
 /// (b2PrepareJoint)
 pub fn prepare_joint(world: &World, joint: &mut JointSim, context: &StepContext) {
@@ -50,6 +52,9 @@ pub fn prepare_joint(world: &World, joint: &mut JointSim, context: &StepContext)
 
     match joint.joint_type() {
         JointType::Distance => prepare_distance_joint(world, joint, context),
+        JointType::Pogo => prepare_pogo_joint(world, joint, context),
+        JointType::Mover => prepare_mover_joint(world, joint, context),
+        JointType::MotionLock => prepare_motion_lock_joint(world, joint, context),
         JointType::Motor => prepare_motor_joint(world, joint, context),
         JointType::Filter => {}
         JointType::Prismatic => prepare_prismatic_joint(world, joint, context),
@@ -63,6 +68,9 @@ pub fn prepare_joint(world: &World, joint: &mut JointSim, context: &StepContext)
 pub fn warm_start_joint(joint: &mut JointSim, states: &mut [BodyState]) {
     match joint.joint_type() {
         JointType::Distance => warm_start_distance_joint(joint, states),
+        JointType::Pogo => warm_start_pogo_joint(joint, states),
+        JointType::Mover => warm_start_mover_joint(joint, states),
+        JointType::MotionLock => warm_start_motion_lock_joint(joint, states),
         JointType::Motor => warm_start_motor_joint(joint, states),
         JointType::Filter => {}
         JointType::Prismatic => warm_start_prismatic_joint(joint, states),
@@ -81,6 +89,9 @@ pub fn solve_joint(
 ) {
     match joint.joint_type() {
         JointType::Distance => solve_distance_joint(joint, context, states, use_bias),
+        JointType::Pogo => solve_pogo_joint(joint, context, states, use_bias),
+        JointType::Mover => solve_mover_joint(joint, context, states),
+        JointType::MotionLock => solve_motion_lock_joint(joint, states, use_bias),
         JointType::Motor => solve_motor_joint(joint, context, states),
         JointType::Filter => {}
         JointType::Prismatic => solve_prismatic_joint(joint, context, states, use_bias),
@@ -137,6 +148,9 @@ pub fn get_joint_reaction(sim: &JointSim, inv_time_step: f32) -> (f32, f32) {
             angular_impulse = abs_float(joint.motor_impulse);
         }
 
+        JointPayload::Mover(j) => linear_impulse = length(j.linear_velocity_impulse),
+        JointPayload::Pogo(j) => linear_impulse = abs_float(j.impulse),
+        JointPayload::MotionLock(j) => linear_impulse = length(j.linear_impulse),
         JointPayload::Filter => {}
     }
 
@@ -152,6 +166,9 @@ pub(crate) fn get_joint_constraint_force(world: &World, joint_index: i32) -> Vec
 
     match world.joints[joint_index as usize].type_ {
         JointType::Distance => get_distance_joint_force(world, base),
+        JointType::Pogo => get_pogo_joint_force(world, base),
+        JointType::Mover => get_mover_joint_force(world, base),
+        JointType::MotionLock => get_motion_lock_joint_force(world, base),
         JointType::Motor => get_motor_joint_force(world, base),
         JointType::Filter => VEC2_ZERO,
         JointType::Prismatic => get_prismatic_joint_force(world, base),
@@ -167,6 +184,9 @@ pub(crate) fn get_joint_constraint_torque(world: &World, joint_index: i32) -> f3
 
     match world.joints[joint_index as usize].type_ {
         JointType::Distance => 0.0,
+        JointType::Pogo => 0.0,
+        JointType::Mover => 0.0,
+        JointType::MotionLock => 0.0,
         JointType::Motor => get_motor_joint_torque(world, base),
         JointType::Filter => 0.0,
         JointType::Prismatic => get_prismatic_joint_torque(world, base),

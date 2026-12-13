@@ -120,6 +120,8 @@ fn ser_world_config(buf: &mut Vec<u8>, world: &World) {
     rec_w_vec2(buf, world.gravity);
     rec_w_f32(buf, world.hit_event_threshold);
     rec_w_f32(buf, world.restitution_threshold);
+    rec_w_i32(buf, world.restitution_iterations);
+    rec_w_bool(buf, world.enable_restitution_propagation);
     rec_w_f32(buf, world.max_linear_speed);
     rec_w_f32(buf, world.contact_speed);
     rec_w_f32(buf, world.contact_hertz);
@@ -158,6 +160,10 @@ fn des_world_config(r: &mut SnapReader, world: &mut World) {
     };
     world.hit_event_threshold = r.r_f32();
     world.restitution_threshold = r.r_f32();
+    world.restitution_iterations = r
+        .r_i32()
+        .clamp(0, crate::constants::MAX_RESTITUTION_ITERATIONS);
+    world.enable_restitution_propagation = r.r_bool();
     world.max_linear_speed = r.r_f32();
     world.contact_speed = r.r_f32();
     world.contact_hertz = r.r_f32();
@@ -192,10 +198,6 @@ fn ser_chain(buf: &mut Vec<u8>, chain: &ChainShape) {
     for &index in chain.shape_indices.iter() {
         rec_w_i32(buf, index);
     }
-    rec_w_i32(buf, chain.materials.len() as i32);
-    for material in chain.materials.iter() {
-        rec_w_material(buf, *material);
-    }
 }
 
 fn des_chain(r: &mut SnapReader) -> ChainShape {
@@ -204,7 +206,7 @@ fn des_chain(r: &mut SnapReader) -> ChainShape {
         body_id: crate::core::NULL_INDEX,
         next_chain_id: crate::core::NULL_INDEX,
         shape_indices: Vec::new(),
-        materials: Vec::new(),
+
         generation: 0,
     };
     chain.id = r.r_i32();
@@ -216,11 +218,7 @@ fn des_chain(r: &mut SnapReader) -> ChainShape {
         return chain;
     }
     chain.shape_indices = (0..n).map(|_| r.r_i32()).collect();
-    let n = r.r_i32();
-    if !r.check_count(n, 28) {
-        return chain;
-    }
-    chain.materials = (0..n).map(|_| r_material(r)).collect();
+
     chain
 }
 
@@ -401,6 +399,8 @@ pub fn world_restore(world: &mut World, image: &[u8]) -> bool {
     world.gravity = fresh.gravity;
     world.hit_event_threshold = fresh.hit_event_threshold;
     world.restitution_threshold = fresh.restitution_threshold;
+    world.restitution_iterations = fresh.restitution_iterations;
+    world.enable_restitution_propagation = fresh.enable_restitution_propagation;
     world.max_linear_speed = fresh.max_linear_speed;
     world.contact_speed = fresh.contact_speed;
     world.contact_hertz = fresh.contact_hertz;
@@ -613,6 +613,12 @@ pub fn hash_world_state_deep(world: &World) -> u64 {
                 hash = fnv_mix_float(hash, w.lower_impulse);
                 hash = fnv_mix_float(hash, w.upper_impulse);
             }
+            JointPayload::Mover(j) => hash = fnv_mix_vec2_bytes(hash, j.linear_velocity_impulse),
+            JointPayload::Pogo(j) => {
+                hash = fnv_mix_float(hash, j.impulse);
+                hash = fnv_mix_float(hash, j.velocity);
+            }
+            JointPayload::MotionLock(j) => hash = fnv_mix_vec2_bytes(hash, j.linear_impulse),
             JointPayload::Filter => {}
         }
     }

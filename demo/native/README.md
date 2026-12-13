@@ -1,34 +1,55 @@
 # Box2D Studio coverage
 
-The catalog test compares the group and title of every registration with the
-checked-out C++ samples. Initialize the reference submodule to run that comparison.
-The simulation test opens every entry, advances 120 ticks and checks finite body
-transforms. These tests cover registration and execution, not visual or numerical parity.
+Studio shares Rust application code between the native shell and WASM.
+The previous TypeScript gallery remains outside the Pages build.
 
-125 scenes use editable JSON construction commands derived from the previous
-demo's default setups, with debug-scale benchmark counts. Each array starts with
-a SimWorld method name followed by its arguments. The build compresses them
-individually. Rust decodes only the selected scene, then runs Box2D live.
-The remaining scenes and per-frame hooks are in src/samples.rs.
-The old TypeScript gallery is retained for comparison and is outside the Pages build.
+Set `BOX2D_SCENE` or use `?scene=Stacking/Arch` on the web to open a scene.
+Drag a dynamic body to move it, drag empty space or use the right mouse button to pan,
+and scroll to zoom at the cursor. Sample-specific gestures appear in the footer.
+Drag horizontally across a value to change it. System is the default theme.
 
-Set BOX2D_SCENE or use ?scene=Stacking/Arch on the web to open a scene.
-Use A and D for Driving, Pinball and Character, and W to jump.
-The determinism scenes support saving and restoring a frame.
+## Verification
 
-## Known differences from upstream 1b7aa84
+Initialize the reference submodule and run
+`cargo test --manifest-path demo/native/Cargo.toml` from the engine repository.
+The catalog test compares the group and title of every registration against
+the C++ samples. The simulation test opens all 155 entries and advances 120
+ticks, checking finite transforms or the output of world-free geometry demos.
+Numerical and control parity require additional per-sample checks.
 
-- The engine still uses the earlier serial solver, restitution, tree and chain
-  implementations. Upstream task scheduling, SIMD dispatch, cache changes,
-  deferred restitution and several validation and lifecycle fixes remain outstanding.
-- Dynamic Mover, Ghost Culling, Locked Joints, Motion Lock Joint,
-  Theo Jansen and Desk Lamp use simplified mechanisms. The new pogo and motion
-  lock constraints are not implemented.
-- Buoyancy uses the upstream force and drag calculations. The sample uses a
-  fixed pentagon for irregular gravel and reduced benchmark counts.
-- Several collision, restitution, continuous and issue scenes illustrate the
-  scenario with smaller setups. Replay loops in-memory snapshots of a built-in
-  scene. The full recording viewer, sample-specific editor panels, event handling,
-  runtime spawning and benchmark controls are incomplete.
-- The studio uses single precision, including for the far-world samples.
-  It is designed for a desktop viewport at least 960 by 610 pixels.
+The build compresses editable JSON construction commands in scenes/.
+Each array starts with a SimWorld method name followed by its arguments.
+Studio decodes only the selected scene. Rust supplies per-frame behavior,
+interactive controls, and additional scene builders.
+
+## Interactive samples
+
+- Collision includes direct geometry queries for the ray, sweep, distance,
+  manifold and time-of-impact cases. Cast World and Overlap World create
+  and remove bodies at runtime. Dynamic Tree uses the 100 by 100 debug or
+  1000 by 1000 release grid with ray and rectangle queries.
+- Joints includes the articulated desk lamp, walker, lifts, ragdolls and
+  motion locks. Use A, S and D to drive, L to push the lock samples and
+  F to toggle the walker's motor.
+- Dynamic Mover uses A and D, Space to jump, and Shift or Ctrl for speed.
+- Restitution experiments include instrumented energy and rebound tests.
+- Record and stop a simulation, then scrub the timeline or step with comma
+  and period. Hold Shift to move five frames. Save writes a .b2rec file to
+  Downloads on desktop or uses the browser download mechanism. Drop a Rust
+  recording on the viewport to reopen it. Native and browser builds share
+  the same fixed-width snapshot and recording schema and must use the same
+  position precision. Recordings contain physics operations, not editor state.
+
+## Outstanding differences from upstream 1b7aa84
+
+- The Rust solver uses scoped workers for large batches. It lacks the full
+  upstream scheduler, including concurrent narrow phase and island splitting.
+  Dynamic tree optimizations and lifecycle validation still need comparison.
+- Replay accepts Rust seed snapshots. C recordings use native structure
+  layouts. Viewer controls, query inspection and selection need further
+  comparison against the upstream viewer.
+- Some default recipes use reduced benchmark counts. Several character,
+  continuous, event, issue and world samples still use simplified setups,
+  controls or runtime logic. Buoyancy uses a fixed irregular gravel polygon.
+- Studio uses single precision, including the far-world samples, and targets
+  desktop viewports at least 960 by 610 pixels.

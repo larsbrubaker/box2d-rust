@@ -2,11 +2,8 @@
 // b2BroadPhase storage, proxy operations, move buffering, overlap testing,
 // and the pair update that drives contact creation.
 //
-// The single-threaded port turns the C parallel find-pairs task into a serial
-// loop and the arena b2MoveResult/b2MovePair scratch (a prepended linked list
-// per moved proxy) into a Vec of shape-id pairs per moved proxy. The C list
-// is iterated head-first, i.e. reverse discovery order, so contact creation
-// iterates each Vec in reverse to preserve the exact contact creation order.
+// The serial pair search collects canonical shape keys in one buffer.
+// Sorting before contact creation gives the same order as the worker merge.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -237,7 +234,7 @@ fn query_tree_for_pairs(
     query_proxy_key: i32,
     query_shape_index: i32,
     fat_aabb: Aabb,
-    pair_list: &mut Vec<(i32, i32)>,
+    pair_list: &mut Vec<u64>,
 ) {
     let bp = &world.broad_phase;
     let query_proxy_type = proxy_type(query_proxy_key);
@@ -339,35 +336,66 @@ fn query_tree_for_pairs(
             }
         }
 
-        pair_list.push((shape_id_a, shape_id_b));
+        pair_list.push(pair_key);
 
         // continue the query
         true
     });
 }
 
-/// Find new proxy pairs for everything in the move buffer and create their
-/// contacts, in deterministic move-array order. Also rebuilds the dynamic and
-/// kinematic trees and clears the move buffer. (b2UpdateBroadPhasePairs —
-/// serial port of b2FindPairsTask/b2UpdateTreesTask)
-pub fn update_broad_phase_pairs(world: &mut World) {
-    world.broad_phase.validate_moved_proxies();
-
-    let move_count = world.broad_phase.move_array.len();
-
-    if move_count == 0 {
+/// Least-significant-byte radix sort. Most high bytes are constant for
+/// compact shape IDs, so collect all histograms once and skip those passes.
+fn sort_pair_keys(keys: &mut Vec<u64>) {
+    if keys.len() < 64 {
+        keys.sort_unstable();
         return;
     }
+    let mut counts = [[0usize; 256]; 8];
+    for key in keys.iter() {
+        for (hist, byte) in counts.iter_mut().zip(key.to_le_bytes()) {
+            hist[byte as usize] += 1;
+        }
+    }
+    let mut scratch = vec![0; keys.len()];
+    for (digit, offsets) in counts.iter_mut().enumerate() {
+        let bucket = |key: u64| ((key >> (digit * 8)) & 255) as usize;
+        if offsets[bucket(keys[0])] == keys.len() {
+            continue;
+        }
+        let mut sum = 0;
+        for offset in offsets.iter_mut() {
+            let n = *offset;
+            *offset = sum;
+            sum += n;
+        }
+        for &key in keys.iter() {
+            let pos = &mut offsets[bucket(key)];
+            scratch[*pos] = key;
+            *pos += 1;
+        }
+        std::mem::swap(keys, &mut scratch);
+    }
+}
 
-    // Find pairs. (b2FindPairsTask over [0, moveCount) on one worker)
-    let mut move_results: Vec<Vec<(i32, i32)>> = Vec::with_capacity(move_count);
-    for i in 0..move_count {
-        let mut pair_list: Vec<(i32, i32)> = Vec::new();
+#[test]
+fn radix_pair_order() {
+    for mask in [0, 0xff, 0xffffff, 0xffff0000ffff, u64::MAX] {
+        let mut keys: Vec<_> = (0..1024u64)
+            .map(|i| i.wrapping_mul(0x9e3779b97f4a7c15) & mask)
+            .collect();
+        let mut expected = keys.clone();
+        expected.sort_unstable();
+        sort_pair_keys(&mut keys);
+        assert_eq!(keys, expected);
+    }
+}
 
+fn find_pairs(world: &World, range: std::ops::Range<usize>) -> Vec<u64> {
+    let mut pair_list = Vec::with_capacity(range.len());
+    for i in range {
         let proxy_key_ = world.broad_phase.move_array[i];
         if proxy_key_ == NULL_INDEX {
             // proxy was destroyed after it moved
-            move_results.push(pair_list);
             continue;
         }
 
@@ -411,9 +439,49 @@ pub fn update_broad_phase_pairs(world: &mut World) {
             fat_aabb,
             &mut pair_list,
         );
-
-        move_results.push(pair_list);
     }
+
+    pair_list
+}
+
+/// Find new proxy pairs for everything in the move buffer and create their
+/// contacts, in sorted shape-pair order. Also rebuilds the dynamic and
+/// kinematic trees and clears the move buffer. (b2UpdateBroadPhasePairs —
+/// b2FindPairsTask/b2UpdateTreesTask)
+pub fn update_broad_phase_pairs(world: &mut World) {
+    world.broad_phase.validate_moved_proxies();
+
+    let move_count = world.broad_phase.move_array.len();
+
+    if move_count == 0 {
+        return;
+    }
+
+    // Worker-local buffers avoid synchronization in the tree query. Keep
+    // callback execution on the caller thread for existing filter contexts.
+    let workers = if world.custom_filter_fcn.is_some() {
+        1
+    } else {
+        (world.worker_count as usize).min(move_count.div_ceil(256))
+    };
+    let mut pair_list = if workers <= 1 {
+        find_pairs(world, 0..move_count)
+    } else {
+        world.task_count += workers as i32;
+        let shared = &*world;
+        std::thread::scope(|scope| {
+            let mut jobs = Vec::with_capacity(workers - 1);
+            for j in 1..workers {
+                let range = j * move_count / workers..(j + 1) * move_count / workers;
+                jobs.push(scope.spawn(move || find_pairs(shared, range)));
+            }
+            let mut keys = find_pairs(shared, 0..move_count / workers);
+            for job in jobs {
+                keys.extend(job.join().unwrap());
+            }
+            keys
+        })
+    };
 
     // Rebuild the collision tree for dynamic and kinematic bodies to keep
     // their query performance good. In C this runs as a task in parallel with
@@ -421,15 +489,11 @@ pub fn update_broad_phase_pairs(world: &mut World) {
     world.broad_phase.trees[BodyType::Dynamic as usize].rebuild(false);
     world.broad_phase.trees[BodyType::Kinematic as usize].rebuild(false);
 
-    // Single-threaded work
-    // - Create contacts in deterministic order
-    // This is deterministic because the results follow the order of
-    // b2BroadPhase::moveArray. Each C pair list is iterated head-first, which
-    // is reverse discovery order, hence .rev().
-    for pair_list in &move_results {
-        for &(shape_id_a, shape_id_b) in pair_list.iter().rev() {
-            crate::contact::create_contact(world, shape_id_a, shape_id_b);
-        }
+    // Contact IDs determine graph coloring and hence constraint solve order.
+    // Canonical keys make this independent of proxy allocation and tree traversal.
+    sort_pair_keys(&mut pair_list);
+    for key in pair_list {
+        crate::contact::create_contact(world, (key >> 32) as i32, key as i32);
     }
 
     // Reset move buffer: clear only the bits that were set this step.

@@ -11,10 +11,8 @@
 // - The arena allocator (b2Stack) is per-step scratch for performance; the
 //   Rust solver allocates its scratch as Vecs in the step, so there is no
 //   stack field.
-// - Scheduler/task-system fields (enqueueTask, finishTask, userTaskContext,
-//   userTreeTask, scheduler, activeTaskCount, taskCount) are deferred with the
-//   single-threaded port; worker_count is kept and clamped like C.
-// - b2Recording is the snapshot/replay subsystem, ported later; no field yet.
+// - Native workers use scoped tasks. A borrowed step driver holds the world
+//   exclusively until the host has completed all stages.
 // - Pre-solve and custom-filter callbacks keep the C shape as Option<fn> with
 //   a u64 context.
 //
@@ -49,6 +47,11 @@ pub type CustomFilterFcn = fn(ShapeId, ShapeId, u64) -> bool;
 /// for awake dynamic bodies with pre-solve events enabled. Return false to
 /// disable the contact this step. (b2PreSolveFcn)
 pub type PreSolveFcn = fn(ShapeId, ShapeId, Pos, Vec2, u64) -> bool;
+
+/// Modify a discrete manifold before solving. Set point_count to zero to
+/// reject the contact for this step.
+pub type ManifoldPreSolveFcn = fn(ShapeId, ShapeId, &mut crate::collision::Manifold, u64);
+pub type PreContinuousFcn = PreSolveFcn;
 
 /// Profiling data. Times are in milliseconds. (b2Profile)
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -165,7 +168,7 @@ pub struct World {
     /// Dense array of sensor data.
     pub sensors: Vec<Sensor>,
 
-    /// Per thread storage (one entry in the single-threaded port).
+    /// Per-worker storage.
     pub task_contexts: Vec<TaskContext>,
     pub sensor_task_contexts: Vec<SensorTaskContext>,
 
@@ -197,6 +200,10 @@ pub struct World {
     pub gravity: Vec2,
     pub hit_event_threshold: f32,
     pub restitution_threshold: f32,
+    /// Number of post-solve restitution passes. Zero disables bounce.
+    pub restitution_iterations: i32,
+    /// Include non-bouncing contacts in restitution passes.
+    pub enable_restitution_propagation: bool,
     pub max_linear_speed: f32,
     pub contact_speed: f32,
     pub contact_hertz: f32,
@@ -213,12 +220,15 @@ pub struct World {
     pub max_capacity: Capacity,
 
     pub pre_solve_fcn: Option<PreSolveFcn>,
+    pub manifold_pre_solve_fcn: Option<ManifoldPreSolveFcn>,
+    pub pre_continuous_fcn: Option<PreContinuousFcn>,
     pub pre_solve_context: u64,
 
     pub custom_filter_fcn: Option<CustomFilterFcn>,
     pub custom_filter_context: u64,
 
     pub worker_count: i32,
+    pub(crate) task_count: i32,
 
     pub user_data: u64,
 
@@ -234,6 +244,7 @@ pub struct World {
     pub locked: bool,
     pub enable_warm_starting: bool,
     pub enable_contact_softening: bool,
+    pub(crate) simd_width: usize,
     pub enable_continuous: bool,
     pub enable_speculative: bool,
     pub in_use: bool,
@@ -270,9 +281,7 @@ impl World {
     ///
     /// Differences from C, all documented in the module header: there is no
     /// global world registry (the returned World is owned; `world_id` stays 0
-    /// unless the embedder assigns one), no arena stack, and the serial task
-    /// path is always used (worker_count = 1 with one task context), which is
-    /// the C fallback when no task system is supplied.
+    /// unless the embedder assigns one) and no arena stack.
     pub fn new(def: &crate::types::WorldDef) -> World {
         use crate::constants::contact_recycle_distance;
         use crate::constraint_graph::ConstraintGraph;
@@ -280,6 +289,7 @@ impl World {
 
         debug_assert!(def.internal_value == crate::core::SECRET_COOKIE);
 
+        let worker_count = worker_limit(def.worker_count);
         let body_capacity = max_int(
             16,
             def.capacity.static_body_count + def.capacity.dynamic_body_count,
@@ -353,9 +363,8 @@ impl World {
             shapes: Vec::with_capacity(shape_capacity),
             chain_shapes: Vec::with_capacity(4),
             sensors: Vec::with_capacity(4),
-            // Serial fallback: one worker context. (b2CreateWorkerContexts)
-            task_contexts: vec![TaskContext::default()],
-            sensor_task_contexts: vec![SensorTaskContext::default()],
+            task_contexts: vec![TaskContext::default(); worker_count as usize],
+            sensor_task_contexts: vec![SensorTaskContext::default(); worker_count as usize],
             body_move_events: Vec::with_capacity(4),
             sensor_begin_events: Vec::with_capacity(4),
             contact_begin_events: Vec::with_capacity(4),
@@ -373,6 +382,10 @@ impl World {
             gravity: def.gravity,
             hit_event_threshold: def.hit_event_threshold,
             restitution_threshold: def.restitution_threshold,
+            restitution_iterations: def
+                .restitution_iterations
+                .clamp(0, crate::constants::MAX_RESTITUTION_ITERATIONS),
+            enable_restitution_propagation: def.enable_restitution_propagation,
             max_linear_speed: def.maximum_linear_speed,
             contact_speed: def.contact_speed,
             contact_hertz: def.contact_hertz,
@@ -387,10 +400,13 @@ impl World {
             profile: Profile::default(),
             max_capacity: def.capacity,
             pre_solve_fcn: None,
+            manifold_pre_solve_fcn: None,
+            pre_continuous_fcn: None,
             pre_solve_context: 0,
             custom_filter_fcn: None,
             custom_filter_context: 0,
-            worker_count: 1,
+            worker_count,
+            task_count: 0,
             user_data: def.user_data,
             inv_h: 0.0,
             inv_dt: 0.0,
@@ -399,6 +415,7 @@ impl World {
             locked: false,
             enable_warm_starting: true,
             enable_contact_softening: def.enable_contact_softening,
+            simd_width: crate::core::get_simd_width(),
             enable_continuous: def.enable_continuous,
             enable_speculative: true,
             in_use: true,
@@ -470,3 +487,25 @@ pub use api::*;
 pub use draw::*;
 pub use query::*;
 pub use step::*;
+
+fn worker_limit(requested: i32) -> i32 {
+    if cfg!(target_arch = "wasm32") {
+        1
+    } else {
+        requested.clamp(1, crate::constants::MAX_WORKERS)
+    }
+}
+
+/// Configure the native worker limit between steps. Browser builds run on
+/// the host thread. Worker scheduling is independent of recorded physics.
+pub fn world_set_worker_count(world: &mut World, requested: i32) {
+    assert!(!world.locked);
+    let count = worker_limit(requested);
+    world
+        .task_contexts
+        .resize_with(count as usize, TaskContext::default);
+    world
+        .sensor_task_contexts
+        .resize_with(count as usize, SensorTaskContext::default);
+    world.worker_count = count;
+}

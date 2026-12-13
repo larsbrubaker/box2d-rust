@@ -208,6 +208,7 @@ impl SimWorld {
             .chunks_exact(2)
             .map(|p| Vec2 { x: p[0], y: p[1] })
             .collect();
+        chain_def.split_ghost_vertices();
         create_chain(&mut self.world, body_id, &chain_def);
     }
 
@@ -241,6 +242,7 @@ impl SimWorld {
                 })
                 .collect();
         }
+        chain_def.split_ghost_vertices();
         let chain_id = create_chain(&mut self.world, body_id, &chain_def);
         self.track_body(body_id);
         self.track_chain(chain_id)

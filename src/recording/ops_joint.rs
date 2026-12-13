@@ -87,6 +87,23 @@ pub const OP_WHEEL_ENABLE_MOTOR: u8 = 0xCF;
 pub const OP_WHEEL_SET_MOTOR_SPEED: u8 = 0xD0;
 pub const OP_WHEEL_SET_MAX_MOTOR_TORQUE: u8 = 0xD1;
 
+pub const OP_CREATE_MOTION_LOCK_JOINT: u8 = 0xD2;
+pub const OP_MOTION_LOCK_ENABLE_LINEAR_LOCK: u8 = 0xD3;
+pub(crate) fn write_linear_lock(rec: &mut Recording, id: JointId, axis: usize, flag: bool) {
+    rec.begin_record(OP_MOTION_LOCK_ENABLE_LINEAR_LOCK);
+    rec_w_jointid(&mut rec.buffer, id);
+    rec_w_i32(&mut rec.buffer, axis as i32);
+    rec_w_bool(&mut rec.buffer, flag);
+    rec.end_record();
+}
+pub const OP_CREATE_MOVER_JOINT: u8 = 0xD4;
+pub const OP_CREATE_POGO_JOINT: u8 = 0xD5;
+pub const OP_MOVER_SET_LINEAR_VELOCITY: u8 = 0xd6;
+pub const OP_MOVER_SET_MAX_VELOCITY_FORCE: u8 = 0xd7;
+pub const OP_POGO_SET_REST_LENGTH: u8 = 0xd8;
+pub const OP_POGO_SET_SPRING_HERTZ: u8 = 0xd9;
+pub const OP_POGO_SET_SPRING_DAMPING_RATIO: u8 = 0xda;
+pub const OP_REVOLUTE_SET_MAX_SPRING_TORQUE: u8 = 0xDB;
 // Writers
 
 /// Joint create ops: informational world id + def payload + returned id.
@@ -223,6 +240,59 @@ pub(crate) fn dispatch_joint_op(opcode: u8, r: &mut SnapReader, world: &mut Worl
             let recorded = JointId::load(r.r_u64());
             Some(ids_match(create_motor_joint(world, &def), recorded))
         }
+        OP_CREATE_MOVER_JOINT => {
+            let _world = r.r_u32();
+            let def = crate::types::MoverJointDef {
+                base: r_joint_base(r),
+                linear_velocity: r_vec2(r),
+                max_velocity_force: r_vec2(r),
+                ..Default::default()
+            };
+            let recorded = JointId::load(r.r_u64());
+            Some(ids_match(create_mover_joint(world, &def), recorded))
+        }
+        OP_CREATE_POGO_JOINT => {
+            let _world = r.r_u32();
+            let def = crate::types::PogoJointDef {
+                base: r_joint_base(r),
+                normal: r_vec2(r),
+                rest_length: r.r_f32(),
+                hertz: r.r_f32(),
+                damping_ratio: r.r_f32(),
+                max_tension_force: r.r_f32(),
+                max_compression_force: r.r_f32(),
+                impulse: r.r_f32(),
+                velocity: r.r_f32(),
+                ..Default::default()
+            };
+            let recorded = JointId::load(r.r_u64());
+            Some(ids_match(create_pogo_joint(world, &def), recorded))
+        }
+        OP_CREATE_MOTION_LOCK_JOINT => {
+            let _world = r.r_u32();
+            let def = crate::types::MotionLockJointDef {
+                base: r_joint_base(r),
+                lock_linear_x: r.r_bool(),
+                lock_linear_y: r.r_bool(),
+                ..Default::default()
+            };
+            let recorded = JointId::load(r.r_u64());
+            Some(ids_match(create_motion_lock_joint(world, &def), recorded))
+        }
+        OP_MOTION_LOCK_ENABLE_LINEAR_LOCK => {
+            let id = JointId::load(r.r_u64());
+            let axis = r.r_i32() as usize;
+            if axis >= 2 {
+                return Some(false);
+            }
+            crate::motion_lock_joint::motion_lock_joint_enable_linear_lock(
+                world,
+                id,
+                axis,
+                r.r_bool(),
+            );
+            Some(true)
+        }
         OP_CREATE_FILTER_JOINT => {
             let _world = r.r_u32();
             let mut def = crate::types::default_filter_joint_def();
@@ -260,6 +330,7 @@ pub(crate) fn dispatch_joint_op(opcode: u8, r: &mut SnapReader, world: &mut Worl
             def.upper_angle = r.r_f32();
             def.enable_motor = r.r_bool();
             def.max_motor_torque = r.r_f32();
+            def.max_spring_torque = r.r_f32();
             def.motor_speed = r.r_f32();
             let recorded = JointId::load(r.r_u64());
             Some(ids_match(create_revolute_joint(world, &def), recorded))
@@ -354,11 +425,26 @@ fn dispatch_per_type_joint_op(opcode: u8, r: &mut SnapReader, world: &mut World)
     use crate::wheel_joint::*;
 
     let joint = match opcode {
-        0xA0..=0xD1 => JointId::load(r.r_u64()),
+        0xA0..=0xD1 | 0xD6..=0xDB => JointId::load(r.r_u64()),
         _ => return None,
     };
 
     match opcode {
+        OP_MOVER_SET_LINEAR_VELOCITY => {
+            crate::mover_joint::mover_joint_set_linear_velocity(world, joint, r_vec2(r))
+        }
+        OP_MOVER_SET_MAX_VELOCITY_FORCE => {
+            crate::mover_joint::mover_joint_set_max_velocity_force(world, joint, r_vec2(r))
+        }
+        OP_POGO_SET_REST_LENGTH => {
+            crate::pogo_joint::pogo_joint_set_rest_length(world, joint, r.r_f32())
+        }
+        OP_POGO_SET_SPRING_HERTZ => {
+            crate::pogo_joint::pogo_joint_set_spring_hertz(world, joint, r.r_f32())
+        }
+        OP_POGO_SET_SPRING_DAMPING_RATIO => {
+            crate::pogo_joint::pogo_joint_set_spring_damping_ratio(world, joint, r.r_f32())
+        }
         OP_DISTANCE_SET_LENGTH => distance_joint_set_length(world, joint, r.r_f32()),
         OP_DISTANCE_ENABLE_SPRING => distance_joint_enable_spring(world, joint, r.r_bool()),
         OP_DISTANCE_SET_SPRING_FORCE_RANGE => {
@@ -437,6 +523,9 @@ fn dispatch_per_type_joint_op(opcode: u8, r: &mut SnapReader, world: &mut World)
         }
         OP_REVOLUTE_ENABLE_MOTOR => revolute_joint_enable_motor(world, joint, r.r_bool()),
         OP_REVOLUTE_SET_MOTOR_SPEED => revolute_joint_set_motor_speed(world, joint, r.r_f32()),
+        OP_REVOLUTE_SET_MAX_SPRING_TORQUE => {
+            revolute_joint_set_max_spring_torque(world, joint, r.r_f32())
+        }
         OP_REVOLUTE_SET_MAX_MOTOR_TORQUE => {
             revolute_joint_set_max_motor_torque(world, joint, r.r_f32())
         }

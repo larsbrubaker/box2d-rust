@@ -1,5 +1,9 @@
+mod diagram;
+mod tree_draw;
+mod world;
 use super::*;
 use agg_gui::Color;
+use tree_draw::draw_tree;
 fn rgb(c: u32) -> Color {
     Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
@@ -228,25 +232,55 @@ impl Studio {
                 i == self.speed
             );
         }
-        button!(
-            681.,
-            y,
-            98.,
-            &format!("{} substeps", self.substeps),
-            Action::Substeps,
-            false
-        );
-        if w >= 945. && self.sample.gravity != 0. && GROUPS[self.group] != "Replay" {
+        if let Some(r) = &self.sample.replay {
+            button!(
+                681.,
+                y,
+                98.,
+                &format!("Keys  {} f", r.keyframe_min_interval()),
+                Action::Policy(false),
+                false
+            );
             button!(
                 786.,
                 y,
-                76.,
-                "Gravity",
-                Action::Gravity,
-                self.gravity && self.sample.gravity != 0.
+                98.,
+                &format!("{} MB", r.keyframe_budget_mb()),
+                Action::Policy(true),
+                false
             );
+            button!(891., y, 58., "Save", Action::Export, false);
+        } else if self.sample.query.is_none() && self.sample.tree.is_none() {
+            if w >= 945. {
+                button!(
+                    870.,
+                    y,
+                    74.,
+                    if self.recording { "Stop" } else { "Record" },
+                    Action::Record,
+                    self.recording
+                );
+            }
+            button!(
+                681.,
+                y,
+                98.,
+                &format!("{} substeps", self.substeps),
+                Action::Substeps,
+                false
+            );
+            if w >= 945. && self.sample.gravity != 0. && GROUPS[self.group] != "Replay" {
+                button!(
+                    786.,
+                    y,
+                    76.,
+                    "Gravity",
+                    Action::Gravity,
+                    self.gravity && self.sample.gravity != 0.
+                );
+            }
         }
-        if w >= 960. {
+        if w >= 1040. {
             text(
                 c,
                 w - 82.,
@@ -255,6 +289,9 @@ impl Studio {
                 p.sub,
                 &format!("{:.0} FPS", self.fps),
             );
+        }
+        if self.sample.tree.is_some() {
+            panel(c, Rect::new(244., h - 132., 180., 62.), 6., p.panel);
         }
         text(c, 254., h - 94., 21., p.text, self.name());
         text(
@@ -266,23 +303,279 @@ impl Studio {
             &format!(
                 "Frame {}    /    {:.2} s     {}",
                 self.steps,
-                self.steps as f32 * DT,
-                self.sample.info
+                self.steps as f32 * self.step_duration(),
+                if self.name() == "Desk Lamp" || self.sample.tree.is_some() {
+                    ""
+                } else {
+                    &self.sample.info
+                }
             ),
         );
+        if self.name() == "Desk Lamp" || self.sample.tree.is_some() {
+            panel(c, Rect::new(246., 53., 425., 28.), 6., p.panel);
+            text(c, 256., 67., 12., p.text, &self.sample.info);
+        }
         button!(w - 249., h - 109., 62., "Grid", Action::Grid, self.grid);
-        button!(
-            w - 181.,
-            h - 109.,
-            88.,
-            "Contacts",
-            Action::Contacts,
-            self.contacts
-        );
+        if self.sample.query.is_none() && self.sample.tree.is_none() {
+            button!(
+                w - 181.,
+                h - 109.,
+                88.,
+                "Contacts",
+                Action::Contacts,
+                self.contacts
+            );
+        }
         button!(w - 87., h - 109., 70., "Fit", Action::Home, false);
         button!(w - 95., 54., 34., "-", Action::Zoom(1.25), false);
         button!(w - 55., 54., 34., "+", Action::Zoom(0.8), false);
-        if GROUPS[self.group] == "Determinism" {
+        if let Some(player) = &self.sample.replay {
+            let at = player.frame();
+            let end = player.frame_count();
+            for (i, (label, target)) in [("|<", 0), ("<", at - 1), (">", at + 1), (">|", end)]
+                .into_iter()
+                .enumerate()
+            {
+                button!(
+                    249. + i as f64 * 45.,
+                    54.,
+                    40.,
+                    label,
+                    Action::Seek(target),
+                    false
+                );
+            }
+            button!(430., 54., 66., "Loop", Action::Loop, self.looping);
+            let t = self.timeline();
+            panel(c, Rect::new(t.x, t.y + 12., t.width, 6.), 3., p.grid);
+            let fraction = at as f64 / end.max(1) as f64;
+            panel(
+                c,
+                Rect::new(t.x, t.y + 12., t.width * fraction, 6.),
+                3.,
+                p.accent,
+            );
+            dot(c, [t.x + t.width * fraction, t.y + 15.], 6., p.accent);
+            let label = if player.has_diverged() {
+                format!("Diverged at frame {}", player.diverge_frame())
+            } else {
+                format!(
+                    "{} of {}   •   {:.0} KB keyframes every {} frames   •   Drop a recording to open",
+                    at,
+                    end,
+                    player.keyframe_kilobytes(),player.keyframe_interval()
+                )
+            };
+            text(c, 249., 102., 12., p.text, &label);
+            #[cfg(not(target_arch = "wasm32"))]
+            button!(
+                249.,
+                h - 164.,
+                116.,
+                &format!("Workers  {}", player.workers()),
+                Action::Workers,
+                false
+            );
+            let rows = playback::outline(player);
+            let count = ((h - 508.) / 34.).max(1.) as usize;
+            self.outline = self.outline.min(rows.len().saturating_sub(count));
+            let x = w - 245.;
+            panel(c, Rect::new(x - 8., 125., 245., h - 263.), 8., p.panel);
+            text(c, x + 6., h - 159., 12., p.sub, "OUTLINE");
+            button!(
+                x + 145.,
+                h - 174.,
+                34.,
+                "‹",
+                Action::Outline(-(count as isize)),
+                false
+            );
+            button!(
+                x + 184.,
+                h - 174.,
+                34.,
+                "›",
+                Action::Outline(count as isize),
+                false
+            );
+            let selection = player.selection();
+            for (i, (label, key)) in rows.iter().skip(self.outline).take(count).enumerate() {
+                button!(
+                    x,
+                    h - 210. - i as f64 * 34.,
+                    224.,
+                    label,
+                    Action::Inspect(*key),
+                    key[..] == selection[..]
+                );
+            }
+            for (i, l) in player.detail_text().lines().take(12).enumerate() {
+                text(
+                    c,
+                    x + 4.,
+                    312. - i as f64 * 16.,
+                    11.,
+                    p.text,
+                    &l.chars().take(35).collect::<String>(),
+                );
+            }
+        } else if let Some(q) = &self.sample.world_query {
+            let x = w - 202.;
+            let mut y = h - 164.;
+            for (i, name) in q.names().iter().enumerate() {
+                button!(x, y, 126., name, Action::WorldQuery(2 * i), false);
+                button!(
+                    x + 130.,
+                    y,
+                    52.,
+                    "10×",
+                    Action::WorldQuery(2 * i + 1),
+                    false
+                );
+                y -= 34.;
+            }
+            button!(x, y, 182., "Destroy Shape", Action::WorldQuery(14), false);
+            y -= 34.;
+            let overlap = self.name() == "Overlap World";
+            if !overlap {
+                button!(x, y, 182., "Simple", Action::WorldQuery(15), q.simple);
+                y -= 34.;
+            }
+            if !q.simple {
+                let kind = [
+                    "Ray",
+                    "Circle",
+                    "Capsule",
+                    if overlap { "Box" } else { "Polygon" },
+                ][q.kind];
+                button!(
+                    x,
+                    y,
+                    182.,
+                    &format!("Type    {kind}  ›"),
+                    Action::WorldQuery(16),
+                    false
+                );
+                if !overlap {
+                    y -= 34.;
+                    let mode = ["Any", "Closest", "Multiple", "Sorted"][q.mode];
+                    button!(
+                        x,
+                        y,
+                        182.,
+                        &format!("Mode    {mode}  ›"),
+                        Action::WorldQuery(17),
+                        false
+                    );
+                    if q.kind != 0 {
+                        button!(
+                            x,
+                            y - 34.,
+                            182.,
+                            &format!("Radius    {:.2}", q.radius),
+                            Action::WorldQuery(18),
+                            false
+                        );
+                    }
+                }
+            }
+        } else if let Some(q) = &self.sample.query {
+            for (row, (i, label, checked)) in q.controls().into_iter().enumerate() {
+                button!(
+                    w - 202.,
+                    h - 164. - row as f64 * 34.,
+                    182.,
+                    &label,
+                    Action::Query(i),
+                    checked
+                );
+            }
+        } else if let Some(t) = &self.sample.tree {
+            for (i, label) in tree::TreePanel::LABELS.iter().enumerate() {
+                let value = t.values[i];
+                let precision = if i < 2 { 0 } else { 2 };
+                button!(
+                    w - 202.,
+                    h - 164. - i as f64 * 34.,
+                    182.,
+                    &format!("{label}  {value:.precision$}"),
+                    Action::Tree(i),
+                    false
+                );
+            }
+        } else if let Some(panel) = &self.sample.joint_panel {
+            for (i, control) in panel.visible().enumerate() {
+                button!(
+                    w - 202.,
+                    h - 164. - i as f64 * 34.,
+                    182.,
+                    &control.caption(),
+                    Action::Joint(control.field),
+                    control.checked()
+                );
+            }
+        } else if let Some(m) = &self.sample.dynamic {
+            let x = w - 168.;
+            for (i, (name, _)) in box2d_wasm::DynamicMover::CONTROLS.iter().enumerate() {
+                button!(
+                    x,
+                    h - 164. - i as f64 * 34.,
+                    148.,
+                    &format!("{name}  {:.2}", m.tuning[i]),
+                    Action::Mover(i),
+                    false
+                );
+            }
+            button!(x, h - 504., 148., "Side pogo", Action::Mover(10), m.side);
+            button!(
+                x,
+                h - 538.,
+                148.,
+                "Lock camera",
+                Action::Mover(11),
+                m.follow
+            );
+            text(
+                c,
+                254.,
+                h - 141.,
+                12.,
+                p.text,
+                &format!(
+                    "Pogo    length {:.2}    impulse {:.3}    speed {:.3}",
+                    m.spring_length, m.impulse, m.spring_velocity
+                ),
+            );
+            text(
+                c,
+                254.,
+                h - 160.,
+                12.,
+                p.text,
+                &format!(
+                    "Grounded {}    Walkable {}    Jumping {} / {}",
+                    m.grounded, m.walkable, m.jumping, m.ticks
+                ),
+            );
+        } else if let Some(e) = &self.sample.experiment {
+            if !self.recording {
+                for (i, (key, label, on)) in e.controls(self.name()).into_iter().enumerate() {
+                    let col = i % 4;
+                    let row = i / 4;
+                    button!(
+                        249. + 128. * col as f64,
+                        54. + 36. * row as f64,
+                        122.,
+                        &label,
+                        Action::Experiment(key),
+                        on
+                    );
+                }
+            }
+            for (i, l) in e.details.iter().enumerate() {
+                text(c, 254., h - 143. - 17. * i as f64, 12., p.text, l);
+            }
+        } else if GROUPS[self.group] == "Determinism" {
             button!(249., 54., 106., "Save frame", Action::Checkpoint, false);
             if self.checkpoint.is_some() {
                 button!(361., 54., 82., "Restore", Action::Restore, false);
@@ -296,6 +589,20 @@ impl Studio {
                 Action::Chain,
                 self.sample.merged
             );
+        } else if self.name() == "Locked Joints" {
+            for (i, label) in ["Lock Linear X", "Lock Linear Y", "Fixed Rotation"]
+                .iter()
+                .enumerate()
+            {
+                button!(
+                    249. + i as f64 * 124.,
+                    54.,
+                    118.,
+                    label,
+                    Action::Lock(i),
+                    self.sample.locks[i]
+                );
+            }
         } else if GROUPS[self.group] != "Replay" {
             button!(249., 54., 94., "Drop ball", Action::Spawn, false);
         }
@@ -312,8 +619,27 @@ impl Studio {
             }
         }
         let hint = match self.name() {
+            "Cast World" => "Drag    Cast    Shift    Rotate",
+            "Overlap World" => "Drag    Overlap    Shift    Rotate",
+            "Ray Cast" => "Drag    Ray    Shift    Translate    Ctrl    Rotate",
+            "Shape Distance" | "Manifold" | "Smooth Manifold" => {
+                "Drag    Translate    Shift    Rotate"
+            }
+            "Shape Cast" => "Drag    Translate    Shift    Rotate    Ctrl    Sweep",
+            "Time of Impact" => "Green    Start     Orange    Impact     Red    End",
+            "Dynamic Tree" => "Drag    Ray    Shift + drag    Query    Right drag    Pan",
+            "Convex Hull" => "G    Generate     A    Auto     B    Bulk",
+            "Driving" => "A / D    Drive     S    Brake",
+            "Gear Lift" => "A / D    Adjust speed",
+            "Theo Jansen" => "A / D    Direction     S    Brake     F    Motor",
+            _ if self.sample.experiment.is_some() || self.sample.joint_panel.is_some() => {
+                "Drag across a value to adjust it"
+            }
+            "Dynamic Mover" => "A / D    Move     Space    Jump     Shift / Ctrl    Speed",
+            "Viewer" => ", / .    Step     Shift    ×5     Esc    Deselect",
+            "Motion Lock Joint" | "Locked Joints" => "L    Push",
             "Pinball" => "A / D    Flippers",
-            "Driving" => "A / D    Drive",
+
             _ if GROUPS[self.group] == "Character" => "A / D    Move      W    Jump",
             _ => "Drag to grab or pan     Scroll to zoom     Shift + click to push",
         };
@@ -336,149 +662,43 @@ impl Studio {
             );
         }
         let s = &self.sample.sim;
-        text(
-            c,
-            250.,
-            19.,
-            12.,
-            p.text,
-            &format!(
-                "{} bodies      {} awake      {} joints      {} contacts",
-                s.body_count(),
-                s.awake_body_count(),
-                s.joint_count(),
-                s.contact_count()
-            ),
-        );
+        if self.sample.query.is_some() || self.sample.tree.is_some() {
+            text(c, 250., 19., 12., p.text, hint);
+            return;
+        }
+        if let Some(r) = &self.sample.replay {
+            text(
+                c,
+                250.,
+                19.,
+                12.,
+                p.text,
+                &format!(
+                    "{} bodies      {} awake      {} queries      {} contacts",
+                    r.body_count(),
+                    r.awake_body_count(),
+                    r.frame_query_count(),
+                    r.contact_count()
+                ),
+            );
+        } else {
+            text(
+                c,
+                250.,
+                19.,
+                12.,
+                p.text,
+                &format!(
+                    "{} bodies      {} awake      {} joints      {} contacts",
+                    s.body_count(),
+                    s.awake_body_count(),
+                    s.joint_count(),
+                    s.contact_count()
+                ),
+            );
+        }
         if w > 995. {
             text(c, w - 355., 19., 12., p.sub, hint);
-        }
-    }
-    fn draw_world(&mut self, c: &mut dyn DrawCtx, r: Rect, p: &Palette) {
-        let scale = self.scale();
-        let camera = self.camera;
-        let cx = r.x + r.width / 2.;
-        let cy = r.y + r.height / 2.;
-        let xy = |x: f32, y: f32| {
-            [
-                cx + (x as f64 - camera[0]) * scale,
-                cy + (y as f64 - camera[1]) * scale,
-            ]
-        };
-        if self.name() == "Buoyancy" {
-            panel(
-                c,
-                Rect::new(
-                    r.x,
-                    r.y,
-                    r.width,
-                    (xy(0., self.sample.water[0])[1] - r.y).clamp(0., r.height),
-                ),
-                0.,
-                if self.effective == Some(Theme::Dark) {
-                    0x143751
-                } else {
-                    0xb0def8
-                },
-            );
-        }
-        if self.grid {
-            let spacing = scale * 2f64.powf((42. / scale).log2().ceil());
-            let mut x = r.x + (cx - r.x - camera[0] * scale).rem_euclid(spacing);
-            while x < r.x + r.width {
-                line(c, [x, r.y], [x, r.y + r.height], 1., p.grid);
-                x += spacing;
-            }
-            let mut y = r.y + (cy - r.y - camera[1] * scale).rem_euclid(spacing);
-            while y < r.y + r.height {
-                line(c, [r.x, y], [r.x + r.width, y], 1., p.grid);
-                y += spacing;
-            }
-        }
-        let [x, y] = self.world(Point { x: r.x, y: r.y });
-        let [u, v] = self.world(Point {
-            x: r.x + r.width,
-            y: r.y + r.height,
-        });
-        let s = &mut self.sample.sim;
-        box2d_wasm::set_debug_flags(
-            5 | if self.contacts {
-                (1 << 9) | (1 << 10)
-            } else {
-                0
-            },
-        );
-        s.collect_draw(x as f32, y as f32, u as f32, v as f32);
-        let fill = |color: f32| match color as u32 {
-            0xffc0cb => 0xff9462,
-            0x98fb98 => 0x60c6ac,
-            0x808080 => 0x89a8dd,
-            0xfa8072 => 0xf45952,
-            n => n,
-        };
-        let polys = s.draw_polygons();
-        let mut data = &polys[..];
-        while !data.is_empty() {
-            let n = data[0] as usize * 2;
-            let vertices = &data[1..1 + n];
-            c.set_fill_color(rgb(fill(data[n + 1])));
-            c.set_stroke_color(rgb(p.edge));
-            c.set_line_width(1.35);
-            c.begin_path();
-            for (i, v) in vertices.chunks_exact(2).enumerate() {
-                let [x, y] = xy(v[0], v[1]);
-                if i == 0 {
-                    c.move_to(x, y)
-                } else {
-                    c.line_to(x, y)
-                }
-            }
-            c.close_path();
-            c.fill_and_stroke();
-            data = &data[n + 2..];
-        }
-        for v in s.draw_circles().chunks_exact(5) {
-            let a = xy(v[0], v[1]);
-            let rad = v[2] as f64 * scale;
-            dot(c, a, rad + 1., p.edge);
-            dot(c, a, rad, fill(v[4]));
-            line(
-                c,
-                a,
-                xy(v[0] + v[2] * v[3].cos(), v[1] + v[2] * v[3].sin()),
-                1.2,
-                p.edge,
-            );
-        }
-        let mut capsule = |a, b, r: f64, col| {
-            for (radius, color) in [(r + 1., p.edge), (r, col)] {
-                line(c, a, b, radius * 2., color);
-                dot(c, a, radius, color);
-                dot(c, b, radius, color);
-            }
-        };
-        for v in s.draw_capsules().chunks_exact(6) {
-            capsule(
-                xy(v[0], v[1]),
-                xy(v[2], v[3]),
-                v[4] as f64 * scale,
-                fill(v[5]),
-            );
-        }
-        if let Some([x, y]) = self.sample.mover {
-            capsule(xy(x, y - 0.5), xy(x, y + 0.5), 0.3 * scale, 0xff8750);
-        }
-        for v in s.draw_lines().chunks_exact(5) {
-            line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.7, p.edge);
-        }
-        for v in s.draw_points().chunks_exact(4) {
-            dot(c, xy(v[0], v[1]), 3., 0xe13964);
-        }
-        for v in &self.sample.lines {
-            line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.6, p.accent);
-        }
-        for v in &self.sample.points {
-            dot(c, xy(v[0], v[1]), 4., 0xe13964);
         }
     }
 }

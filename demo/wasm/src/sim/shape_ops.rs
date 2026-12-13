@@ -553,6 +553,7 @@ impl SimWorld {
             user_material_id: 0,
             custom_color,
         }];
+        chain_def.split_ghost_vertices();
         create_chain(&mut self.world, body_id, &chain_def);
         self.track_body(body_id)
     }

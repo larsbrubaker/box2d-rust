@@ -265,6 +265,16 @@ pub use lifecycle::*;
 pub use plumbing::*;
 pub use state::*;
 
+impl Body {
+    fn inverse_inertia(&self) -> f32 {
+        if self.inertia > 0. && self.flags & body_flags::FIXED_ROTATION == 0 {
+            1. / self.inertia
+        } else {
+            0.
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

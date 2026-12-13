@@ -24,7 +24,7 @@ pub const JOINTS: &[Scene] = &[
         -10.0,
         include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Cantilever.json")),
     ),
-    ("Desk Lamp", [0.0, 5.0, 10.0], -10.0, &[]),
+    ("Desk Lamp", [0.2, 1.42, 1.6], -10.0, &[]),
     (
         "Distance Joint",
         [0.0, 12.0, 8.75],
@@ -61,12 +61,12 @@ pub const JOINTS: &[Scene] = &[
         -10.0,
         include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Gear_Lift.json")),
     ),
-    ("Locked Joints", [0.0, 5.0, 10.0], -10.0, &[]),
+    ("Motion Lock Joint", [0.0, 5.0, 12.5], -10.0, &[]),
     (
-        "Motion Lock Joint",
+        "Locked Joints",
         [0.0, 8.0, 17.5],
         -10.0,
-        include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Motion_Lock_Joint.json")),
+        include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Locked_Joints.json")),
     ),
     (
         "Motor Joint",
@@ -116,7 +116,7 @@ pub const JOINTS: &[Scene] = &[
         -10.0,
         include_bytes!(concat!(env!("OUT_DIR"), "/Joints-Soft_Body.json")),
     ),
-    ("Theo Jansen", [0.0, 5.0, 10.0], -10.0, &[]),
+    ("Theo Jansen", [0.0, 6.0, 12.5], -10.0, &[]),
     (
         "Top Down Friction",
         [0.0, 7.0, 10.0],
