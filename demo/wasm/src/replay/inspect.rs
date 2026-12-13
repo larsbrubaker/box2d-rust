@@ -82,7 +82,7 @@ fn selected_shape(player: &RecPlayer, sel: &Selection) -> ShapeId {
     if sel.kind != SEL_SHAPE || !body_is_valid(world, body) {
         return ShapeId::default();
     }
-    let shapes = body_get_shapes(world, body, 32);
+    let shapes = body_get_shapes(world, body, usize::MAX);
     if sel.slot < 0 || sel.slot as usize >= shapes.len() {
         return ShapeId::default();
     }
@@ -95,7 +95,7 @@ fn selected_joint(player: &RecPlayer, sel: &Selection) -> JointId {
     if sel.kind != SEL_JOINT || !body_is_valid(world, body) {
         return JointId::default();
     }
-    let joints = body_get_joints(world, body, 16);
+    let joints = body_get_joints(world, body, usize::MAX);
     if sel.slot < 0 || sel.slot as usize >= joints.len() {
         return JointId::default();
     }
@@ -145,7 +145,7 @@ pub fn pick_at(player: &mut RecPlayer, x: f32, y: f32) -> Selection {
     if ordinal < 0 {
         return Selection::default();
     }
-    let shapes = body_get_shapes(player.world(), body, 32);
+    let shapes = body_get_shapes(player.world(), body, usize::MAX);
     let mut slot = -1;
     for (i, s) in shapes.iter().enumerate() {
         if s.index1 == hit.index1 && s.generation == hit.generation {
@@ -191,7 +191,7 @@ pub fn outline_json(player: &RecPlayer) -> String {
             ord,
             escape_json(&label)
         ));
-        let shapes = body_get_shapes(world, body, 32);
+        let shapes = body_get_shapes(world, body, usize::MAX);
         for (s, sid) in shapes.iter().enumerate() {
             if s > 0 {
                 out.push(',');
@@ -208,7 +208,7 @@ pub fn outline_json(player: &RecPlayer) -> String {
             ));
         }
         out.push_str("],\"joints\":[");
-        let joints = body_get_joints(world, body, 16);
+        let joints = body_get_joints(world, body, usize::MAX);
         for (j, jid) in joints.iter().enumerate() {
             if j > 0 {
                 out.push(',');
@@ -483,8 +483,7 @@ pub fn detail_text(player: &RecPlayer, sel: &Selection) -> String {
         out.push_str("Not present at this frame.\n");
         return out;
     }
-    out.push_str("--- Body ---\n");
-    append_body_detail(world, body, &mut out);
+
     if sel.kind == SEL_SHAPE {
         let shape = selected_shape(player, sel);
         if shape_is_valid(world, shape) {
@@ -496,6 +495,8 @@ pub fn detail_text(player: &RecPlayer, sel: &Selection) -> String {
             append_joint_detail(world, joint, &mut out);
         }
     }
+    out.push_str("--- Body ---\n");
+    append_body_detail(world, body, &mut out);
     append_contact_detail(world, body, &mut out);
     out
 }
@@ -569,4 +570,115 @@ pub fn draw_selection(player: &RecPlayer, sel: &Selection, draw: &mut Collecting
             draw.draw_point(body_get_world_center(world, b), 8.0, HexColor::MAGENTA);
         }
     }
+}
+
+/// Build just the visible outliner page. Only the selected body's children
+/// are expanded. Body ordinals are stable across destruction and seeks.
+#[cfg(feature = "studio")]
+pub fn page(
+    player: &RecPlayer,
+    sel: &Selection,
+    queries: bool,
+    offset: usize,
+    count: usize,
+    focus: bool,
+) -> (usize, Vec<(String, [i32; 4])>) {
+    if queries {
+        let total = player.frame_query_count() as usize;
+        let start = offset.min(total.saturating_sub(count));
+        let rows = (start..total)
+            .take(count)
+            .map(|i| {
+                let q = player.frame_query(i as i32);
+                (
+                    format!("{}   {}  ({})", i, query_type_name(q.type_), q.hit_count),
+                    [SEL_QUERY, -1, -1, i as i32],
+                )
+            })
+            .collect();
+        return (start, rows);
+    }
+    let world = player.world();
+    let mut expanded = None;
+    let mut total = 0;
+    for ord in 0..player.body_count() {
+        let body = player.body_id(ord);
+        if body.is_null() || !body_is_valid(world, body) {
+            continue;
+        }
+        total += 1;
+        if ord == sel.body_ordinal {
+            let shapes = body_get_shape_count(world, body) as usize;
+            let joints = body_get_joint_count(world, body) as usize;
+            expanded = Some((total, shapes, joints));
+            total += shapes + joints;
+        }
+    }
+    let mut start = offset;
+    if let Some((first, shapes, _)) = expanded.filter(|_| focus) {
+        let selected = match sel.kind {
+            SEL_SHAPE => first + sel.slot.max(0) as usize,
+            SEL_JOINT => first + shapes + sel.slot.max(0) as usize,
+            _ => first - 1,
+        };
+        start = selected.saturating_sub(count / 2);
+    }
+    start = start.min(total.saturating_sub(count));
+    let end = start + count;
+    let mut rows = Vec::new();
+    let mut pos = 0;
+    for ord in 0..player.body_count() {
+        if pos >= end {
+            break;
+        }
+        let body = player.body_id(ord);
+        if body.is_null() || !body_is_valid(world, body) {
+            continue;
+        }
+        if pos >= start {
+            let name = body_get_name(world, body);
+            let name = if name.is_empty() {
+                body_type_name(body_get_type(world, body))
+            } else {
+                name
+            };
+            rows.push((format!("Body {ord}    {name}"), [SEL_BODY, ord, -1, -1]));
+        }
+        pos += 1;
+        if ord != sel.body_ordinal {
+            continue;
+        }
+        let Some((_, shapes, joints)) = expanded else {
+            continue;
+        };
+        if pos < end && pos + shapes > start {
+            for (i, id) in body_get_shapes(world, body, end - pos)
+                .into_iter()
+                .enumerate()
+                .skip(start.saturating_sub(pos))
+            {
+                let ty = shape_type_name(shape_get_type(world, id));
+                rows.push((
+                    format!("  · Shape {i}    {ty}"),
+                    [SEL_SHAPE, ord, i as i32, -1],
+                ));
+            }
+        }
+        pos += shapes;
+        if pos < end && pos + joints > start {
+            for (i, id) in body_get_joints(world, body, end - pos)
+                .into_iter()
+                .enumerate()
+                .skip(start.saturating_sub(pos))
+            {
+                let ty = joint_type_name(joint_get_type(world, id));
+                rows.push((
+                    format!("  · {ty} joint {i}"),
+                    [SEL_JOINT, ord, i as i32, -1],
+                ));
+            }
+        }
+        pos += joints;
+    }
+    (start, rows)
 }

@@ -1,6 +1,11 @@
 use super::*;
 impl Studio {
     pub(super) fn act(&mut self, a: Action) {
+        if self.indexing.is_some()
+            && !matches!(a, Action::BuildKeys | Action::Select(_) | Action::Group(_))
+        {
+            return;
+        }
         match a {
             Action::Theme(t) => {
                 self.theme = t;
@@ -119,10 +124,23 @@ impl Studio {
             }
             Action::Loop => self.looping = !self.looping,
             Action::Seek(target) => self.seek(target),
+            Action::Details(d) => self.detail = self.detail.saturating_add_signed(d),
+            Action::QueryList(queries) => {
+                self.query_list = queries;
+                self.outline = 0;
+                self.reveal = false;
+            }
+            Action::BuildKeys => self.toggle_keys(),
             Action::Outline(d) => self.outline = self.outline.saturating_add_signed(d),
             Action::Inspect([kind, b, s, q]) => {
                 if let Some(r) = &mut self.sample.replay {
-                    r.set_selection(kind, b, s, q);
+                    self.detail = 0;
+                    let collapse = kind == 1 && r.selection()[1] == b;
+                    if collapse {
+                        r.set_selection(0, -1, -1, -1);
+                    } else {
+                        r.set_selection(kind, b, s, q);
+                    }
                 }
             }
             Action::Play => {

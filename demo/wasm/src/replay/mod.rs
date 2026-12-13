@@ -46,6 +46,19 @@ pub struct SimPlayer {
 }
 
 impl SimPlayer {
+    #[cfg(feature = "studio")]
+    pub fn outline_page(
+        &self,
+        queries: bool,
+        offset: usize,
+        count: usize,
+        focus: bool,
+    ) -> (usize, Vec<(String, [i32; 4])>) {
+        inspect::page(&self.player, &self.sel, queries, offset, count, focus)
+    }
+    pub fn valid(&self) -> bool {
+        self.player.is_ok()
+    }
     pub fn set_workers(&mut self, count: i32) {
         box2d_rust::world::world_set_worker_count(self.player.world_mut(), count);
     }

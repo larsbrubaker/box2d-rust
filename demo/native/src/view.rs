@@ -5,6 +5,37 @@ use super::*;
 mod drawing;
 use drawing::*;
 use tree_draw::draw_tree;
+macro_rules! studio_button {
+    ($app:expr,$ctx:expr,$palette:expr,$x:expr,$y:expr,$w:expr,$label:expr,$action:expr,$on:expr) => {{
+        let r = Rect::new($x, $y, $w, 30.);
+        let on = $on;
+        let label = $label;
+        $app.buttons.push((r, $action));
+        panel(
+            $ctx,
+            r,
+            6.,
+            if on {
+                $palette.accent
+            } else if r.contains($app.mouse) {
+                $palette.grid
+            } else {
+                $palette.raised
+            },
+        );
+        $ctx.set_font_size(13.);
+        let width = $ctx.measure_text(label).map_or(0., |m| m.width);
+        text(
+            $ctx,
+            r.x + (r.width - width) / 2.,
+            r.y + 15.,
+            13.,
+            if on { $palette.bar } else { $palette.text },
+            label,
+        );
+    }};
+}
+mod replay;
 impl Studio {
     pub fn draw(&mut self, c: &mut dyn DrawCtx) {
         let p = if self.effective == Some(Theme::Dark) {
@@ -38,36 +69,7 @@ impl Studio {
             ),
         );
         self.buttons.clear();
-        macro_rules! button {
-            ($x:expr,$y:expr,$w:expr,$label:expr,$action:expr,$on:expr) => {{
-                let r = Rect::new($x, $y, $w, 30.);
-                let on = $on;
-                let label = $label;
-                self.buttons.push((r, $action));
-                panel(
-                    c,
-                    r,
-                    6.,
-                    if on {
-                        p.accent
-                    } else if r.contains(self.mouse) {
-                        p.grid
-                    } else {
-                        p.raised
-                    },
-                );
-                c.set_font_size(13.);
-                let width = c.measure_text(label).map_or(0., |m| m.width);
-                text(
-                    c,
-                    r.x + (r.width - width) / 2.,
-                    r.y + 15.,
-                    13.,
-                    if on { p.bar } else { p.text },
-                    label,
-                );
-            }};
-        }
+        macro_rules! button {($($arg:tt)*)=>{studio_button!(self,c,p,$($arg)*)};}
         button!(
             12.,
             h - 132.,
@@ -162,11 +164,11 @@ impl Studio {
         );
         button!(338., y, 64., "Step", Action::Step, false);
         button!(408., y, 66., "Reset", Action::Reset, false);
-        for (i, label) in ["¼×", "½×", "1×", "2×"].iter().enumerate() {
+        for (i, label) in ["¼×", "½×", "1×", "2×", "4×"].iter().enumerate() {
             button!(
-                490. + i as f64 * 43.,
+                484. + i as f64 * 39.,
                 y,
-                40.,
+                36.,
                 label,
                 Action::Speed(i),
                 i == self.speed
@@ -292,96 +294,8 @@ impl Studio {
         button!(w - 87., h - 109., 70., "Fit", Action::Home, false);
         button!(w - 95., 54., 34., "-", Action::Zoom(1.25), false);
         button!(w - 55., 54., 34., "+", Action::Zoom(0.8), false);
-        if let Some(player) = &self.sample.replay {
-            let at = player.frame();
-            let end = player.frame_count();
-            for (i, (label, target)) in [("|<", 0), ("<", at - 1), (">", at + 1), (">|", end)]
-                .into_iter()
-                .enumerate()
-            {
-                button!(
-                    249. + i as f64 * 45.,
-                    54.,
-                    40.,
-                    label,
-                    Action::Seek(target),
-                    false
-                );
-            }
-            button!(430., 54., 66., "Loop", Action::Loop, self.looping);
-            let t = self.timeline();
-            panel(c, Rect::new(t.x, t.y + 12., t.width, 6.), 3., p.grid);
-            let fraction = at as f64 / end.max(1) as f64;
-            panel(
-                c,
-                Rect::new(t.x, t.y + 12., t.width * fraction, 6.),
-                3.,
-                p.accent,
-            );
-            dot(c, [t.x + t.width * fraction, t.y + 15.], 6., p.accent);
-            let label = if player.has_diverged() {
-                format!("Diverged at frame {}", player.diverge_frame())
-            } else {
-                format!(
-                    "{} of {}   •   {:.0} KB keyframes every {} frames   •   Drop a recording to open",
-                    at,
-                    end,
-                    player.keyframe_kilobytes(),player.keyframe_interval()
-                )
-            };
-            text(c, 249., 102., 12., p.text, &label);
-            #[cfg(not(target_arch = "wasm32"))]
-            button!(
-                249.,
-                h - 164.,
-                116.,
-                &format!("Workers  {}", player.workers()),
-                Action::Workers,
-                false
-            );
-            let rows = playback::outline(player);
-            let count = ((h - 508.) / 34.).max(1.) as usize;
-            self.outline = self.outline.min(rows.len().saturating_sub(count));
-            let x = w - 245.;
-            panel(c, Rect::new(x - 8., 125., 245., h - 263.), 8., p.panel);
-            text(c, x + 6., h - 159., 12., p.sub, "OUTLINE");
-            button!(
-                x + 145.,
-                h - 174.,
-                34.,
-                "‹",
-                Action::Outline(-(count as isize)),
-                false
-            );
-            button!(
-                x + 184.,
-                h - 174.,
-                34.,
-                "›",
-                Action::Outline(count as isize),
-                false
-            );
-            let selection = player.selection();
-            for (i, (label, key)) in rows.iter().skip(self.outline).take(count).enumerate() {
-                button!(
-                    x,
-                    h - 210. - i as f64 * 34.,
-                    224.,
-                    label,
-                    Action::Inspect(*key),
-                    key[..] == selection[..]
-                );
-            }
-            for (i, l) in player.detail_text().lines().take(12).enumerate() {
-                text(
-                    c,
-                    x + 4.,
-                    312. - i as f64 * 16.,
-                    11.,
-                    p.text,
-                    &l.chars().take(35).collect::<String>(),
-                );
-            }
+        if self.sample.replay.is_some() {
+            self.replay_panel(c, &p);
         } else if let Some(rows) = self
             .sample
             .controls

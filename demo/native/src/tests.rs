@@ -129,7 +129,14 @@ fn live_recording_and_seek() {
     assert_eq!(player.frame_count(), 120);
     assert_eq!(end, player.positions());
     assert!(!player.has_diverged());
-    assert!(playback::outline(player)
+    app.act(Action::Inspect([1, 0, -1, -1]));
+    assert!(app
+        .sample
+        .replay
+        .as_ref()
+        .unwrap()
+        .outline_page(false, 0, 64, false)
+        .1
         .iter()
         .any(|r| r.0.contains("motion lock")));
     app.seek(7);

@@ -45,7 +45,7 @@ enum Theme {
     Light,
     Dark,
 }
-const SPEED: [f32; 4] = [0.25, 0.5, 1., 2.];
+const SPEED: [f32; 5] = [0.25, 0.5, 1., 2., 4.];
 const DT: f32 = 1. / 60.;
 #[derive(Clone, Copy)]
 enum Action {
@@ -78,6 +78,10 @@ enum Action {
     Seek(i32),
     Inspect([i32; 4]),
     Outline(isize),
+    Details(isize),
+    QueryList(bool),
+    BuildKeys,
+
     Policy(bool),
     Export,
     #[cfg(not(target_arch = "wasm32"))]
@@ -118,6 +122,10 @@ struct Studio {
     tuning: Option<(usize, f64)>,
     adjust: Option<(restitution::Setting, f64)>,
     outline: usize,
+    detail: usize,
+    query_list: bool,
+    reveal: bool,
+    indexing: Option<i32>,
     grid: bool,
     contacts: bool,
     speed: usize,
@@ -163,7 +171,7 @@ impl Studio {
     fn load(&mut self, g: usize, i: usize) {
         self.recording = false;
         self.scrubbing = false;
-        self.outline = 0;
+        self.reset_inspector();
         self.adjust = None;
         self.tuning = None;
         self.body_drag = None;
@@ -288,6 +296,10 @@ impl Studio {
             .unwrap_or(DT)
     }
     fn tick(&mut self) {
+        if self.indexing.is_some() {
+            self.build_keys();
+            return;
+        }
         let now = Instant::now();
         let Some(last) = self.last.replace(now) else {
             return;
@@ -396,6 +408,9 @@ impl Widget for Studio {
                             self.scrub(pos.x);
                         } else if *button == MouseButton::Left {
                             self.pan = self.sample.replay.as_mut().unwrap().pick_at(x, y)[0] == 0;
+                            self.query_list = false;
+                            self.reveal = !self.pan;
+                            self.detail = 0;
                         } else {
                             self.pan = true;
                         }
@@ -527,7 +542,18 @@ impl Widget for Studio {
                 }
             }
             Event::MouseWheel { pos, delta_y, .. } => {
-                if pos.x < 232. {
+                if self.sample.replay.is_some()
+                    && pos.x > self.bounds.width - 253.
+                    && pos.y >= 125.
+                    && pos.y <= self.bounds.height - 138.
+                {
+                    let direction = if *delta_y > 0. { -1 } else { 1 };
+                    self.act(if pos.y < 338. {
+                        Action::Details(3 * direction)
+                    } else {
+                        Action::Outline(3 * direction)
+                    });
+                } else if pos.x < 232. {
                     self.act(Action::Page(if *delta_y > 0. { -1 } else { 1 }))
                 } else {
                     self.zoom(*pos, (-*delta_y * 0.004).exp())

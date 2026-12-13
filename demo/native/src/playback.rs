@@ -2,6 +2,50 @@
 use super::*;
 use box2d_wasm::SimPlayer;
 impl Studio {
+    pub(super) fn reset_inspector(&mut self) {
+        self.detail = 0;
+        self.query_list = false;
+        self.outline = 0;
+        self.reveal = false;
+        self.indexing = None;
+        self.policy_drag = None;
+    }
+    pub(super) fn toggle_keys(&mut self) {
+        if let Some(frame) = self.indexing.take() {
+            self.seek(frame);
+            return;
+        }
+        if let Some(r) = self.sample.replay.as_mut() {
+            self.paused = true;
+            self.time = 0.;
+            self.indexing = Some(r.frame());
+            r.restart();
+        }
+    }
+    // Bound each chunk by elapsed time, allowing both hosts to paint progress
+    // and cancel between chunks without spawning a browser thread.
+    pub(super) fn build_keys(&mut self) {
+        let Some(r) = &mut self.sample.replay else {
+            self.indexing = None;
+            return;
+        };
+        let start = Instant::now();
+        while !r.is_at_end() && r.valid() && start.elapsed().as_millis() < 8 {
+            if !r.step_frame() {
+                break;
+            }
+        }
+        self.steps = r.frame() as u64;
+        if !r.valid() || r.has_diverged() {
+            self.sample.info = format!("Index stopped at frame {}", self.steps);
+            self.indexing = None;
+        } else if r.is_at_end() || r.frame() == r.frame_count() {
+            self.indexing = None;
+            self.seek(0);
+            self.last = None;
+        }
+    }
+
     pub(super) fn timeline(&self) -> Rect {
         Rect::new(510., 54., (self.bounds.width - 625.).max(1.), 30.)
     }
@@ -69,7 +113,7 @@ impl Studio {
             self.scene = 0;
             self.scroll = 0;
             self.browse = false;
-            self.outline = 0;
+            self.reset_inspector();
             self.sample = samples::Sample::default();
             self.sample.replay = Some(player);
             self.seek(0);
@@ -78,40 +122,6 @@ impl Studio {
         }
     }
 }
-pub fn outline(player: &SimPlayer) -> Vec<(String, [i32; 4])> {
-    let mut rows = Vec::new();
-    let Ok(tree) = serde_json::from_str::<serde_json::Value>(&player.outline_json()) else {
-        return rows;
-    };
-    let label = |node: &serde_json::Value| {
-        node["label"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(28)
-            .collect::<String>()
-    };
-    for query in tree["queries"].as_array().into_iter().flatten() {
-        rows.push((
-            label(query),
-            [4, -1, -1, query["index"].as_i64().unwrap() as i32],
-        ));
-    }
-    for body in tree["bodies"].as_array().into_iter().flatten() {
-        let ord = body["ord"].as_i64().unwrap() as i32;
-        rows.push((label(body), [1, ord, -1, -1]));
-        for (kind, list) in [(2, "shapes"), (3, "joints")] {
-            for item in body[list].as_array().into_iter().flatten() {
-                rows.push((
-                    format!("  · {}", label(item)),
-                    [kind, ord, item["slot"].as_i64().unwrap() as i32, -1],
-                ));
-            }
-        }
-    }
-    rows
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save(data: &[u8]) -> Option<String> {
     use std::io::Write;
@@ -142,4 +152,61 @@ pub fn save(data: &[u8]) -> Option<String> {
     link.click();
     let _ = Url::revoke_object_url(&url);
     Some("Download requested".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_large_body_and_queries() {
+        let mut s = SimWorld::new(0.);
+        let ground = s.add_body(0., 0., 0., 0);
+        for i in 0..65 {
+            s.attach_circle(ground, i as f32 * 2., 0., 0.5, 1., 0.6, 0.);
+        }
+        for i in 0..19 {
+            let b = s.add_body(2. * i as f32, 4., 0., 2);
+            s.attach_circle(b, 0., 0., 0.3, 1., 0.6, 0.);
+            s.add_filter_joint(ground, b);
+        }
+        assert!(s.start_recording());
+        for _ in 0..41 {
+            s.step(DT, 4);
+            s.cast_ray_closest(-1., 0., 12., 0.);
+        }
+        let mut app = Studio::default();
+        app.open_recording(&s.stop_recording(), true);
+        app.seek(34);
+        let p = app.sample.replay.as_mut().unwrap();
+        p.set_workers(3);
+        assert_eq!(p.pick_at(0., 0.), [2, 0, 64]);
+        let (offset, rows) = p.outline_page(false, 0, 6, true);
+        assert!(offset > 55 && rows.iter().any(|(_, k)| *k == [2, 0, 64, -1]));
+        assert!(p.detail_text().starts_with("--- Shape ---"));
+        p.set_selection(3, 0, 18, -1);
+        assert!(p.detail_text().contains("filter"));
+        assert_eq!(p.outline_page(true, 0, 6, false).1.len(), 1);
+        p.set_keyframe_policy(128, 8);
+        app.toggle_keys();
+        app.toggle_keys();
+        assert_eq!(app.steps, 34);
+        app.toggle_keys();
+        for _ in 0..50 {
+            if app.indexing.is_none() {
+                break;
+            }
+            app.build_keys();
+        }
+        assert!(app.indexing.is_none() && app.paused);
+        assert_eq!(app.steps, 0);
+        assert!(app.sample.replay.as_ref().unwrap().keyframe_kilobytes() > 0.);
+        for t in [40, 8, 41, 17, 1] {
+            app.seek(t);
+            let p = app.sample.replay.as_ref().unwrap();
+            assert_eq!(p.frame_query_count(), 1);
+            assert_eq!(p.workers(), 3);
+            assert!(!p.has_diverged());
+        }
+    }
 }
