@@ -94,6 +94,7 @@ impl Pass {
         let buffers = &mut buffers[..blocks.len().div_ceil(size)];
         let input = &*states;
         crate::tasks::for_jobs(
+            crate::tasks::TaskType::Solver,
             workers,
             blocks.chunks_mut(size).zip(buffers.iter_mut()),
             |(chunk, out)| self.run(chunk, &mut Buffered { states: input, out }, context),
@@ -179,6 +180,7 @@ pub(crate) fn joints(
         }
     };
     crate::tasks::for_jobs(
+        crate::tasks::TaskType::Solver,
         workers,
         joints.chunks_mut(size).zip(buffers.iter_mut()),
         |(chunk, out)| solve(chunk, out),

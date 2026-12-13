@@ -29,8 +29,9 @@ This revision uses Rust snapshot version 3 and recording version 3.4.
 Studio exchanges fixed-width recordings between native and WASM builds
 using the same schema and precision. Earlier images require their original build.
 
-Full parity with 1b7aa84 remains in progress. See [Studio coverage](demo/native/README.md)
-for the remaining engine and sample differences.
+The player also imports compatible Box2D 4.1 recordings with native snapshot
+version 15. See [Studio coverage](demo/native/README.md) for format limits,
+sample comparisons and instructions for running the regression suites.
 
 | Area | Ported | Tests |
 |---|---|---|
@@ -48,9 +49,11 @@ for the remaining engine and sample differences.
 | Debug draw: `world_draw` with the complete `DebugDraw` trait + color palette | ✅ | ✅ |
 | Large world mode (`double-precision` feature = `BOX2D_DOUBLE_PRECISION`) | ✅ | ✅ (test_large_world.c) |
 
-Worlds are owned Rust values. Native workers use scoped threads for broad-phase
-pair generation, narrow-phase updates, sensor queries, integration and large
-colored contact and joint batches. Pre-solve callbacks stay on the calling thread.
+Worlds are owned Rust values. Native steps reuse a worker pool or run through
+a host scheduler supplied with `tasks::with_executor`. Work includes pair
+generation, collision updates, tree rebuilds, island splitting, solver batches,
+body finalization, continuous collision and sensor queries. Results are applied
+in deterministic order. Pre-solve callbacks stay on the calling thread.
 The caller can advance the phases with `world_begin_step` and
 `world_continue_step`. Browser builds run on the host thread. Contact kernels
 use SSE2, AVX2, NEON or WASM SIMD128 where available, with a portable fallback.

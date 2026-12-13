@@ -36,6 +36,8 @@ impl TreePanel {
         let mut value = lo + (hi - lo) * t.clamp(0., 1.);
         if i < 2 {
             value = value.round();
+        } else {
+            value = (value * 100.).round_ties_even() / 100.;
         }
         if value == self.values[i] {
             return;

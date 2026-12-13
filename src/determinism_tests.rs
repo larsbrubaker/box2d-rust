@@ -411,3 +411,79 @@ fn split_during_joint_solve() {
     };
     assert_eq!(build(1), build(4));
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn host_scheduled_sweeps_match_serial() {
+    use crate::tasks::{with_executor, Task, TaskExecutor, TaskType};
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Host(Mutex<Vec<TaskType>>);
+    impl TaskExecutor for Host {
+        fn execute(&self, kind: TaskType, batch: &mut [Task<'_>]) {
+            self.0.lock().unwrap().push(kind);
+            // Deliberately leave the first task to the caller.
+            for task in batch.iter_mut().skip(1).rev() {
+                task.run();
+                task.run();
+            }
+        }
+        fn join(&self, kind: TaskType, side: &mut Task<'_>, foreground: &mut dyn FnMut()) {
+            self.0.lock().unwrap().push(kind);
+            std::thread::scope(|s| {
+                s.spawn(|| side.run());
+                foreground();
+            });
+        }
+    }
+    let build = |workers| {
+        let mut def = default_world_def();
+        def.worker_count = workers;
+        let mut w = World::new(&def);
+        let sd = default_shape_def();
+        let ground = create_body(&mut w, &default_body_def());
+        create_polygon_shape(&mut w, ground, &sd, &crate::geometry::make_box(100., 0.05));
+        let mut bd = default_body_def();
+        bd.type_ = BodyType::Dynamic;
+        bd.is_bullet = true;
+        bd.linear_velocity.y = -100.;
+        let shape = make_square(0.1);
+        for i in 0..1152 {
+            bd.position = to_pos(Vec2 {
+                x: (i % 96) as f32 - 48.,
+                y: 1. + (i / 96) as f32 * 2.,
+            });
+            let id = create_body(&mut w, &bd);
+            create_polygon_shape(&mut w, id, &sd, &shape);
+            if i % 3 == 0 {
+                create_polygon_shape(&mut w, id, &sd, &make_square(0.05));
+            }
+        }
+        w
+    };
+    let mut serial = build(1);
+    let mut pool = build(4);
+    let mut hosted = build(4);
+    let host = Arc::new(Host::default());
+    for _ in 0..3 {
+        world_step(&mut serial, 1. / 60., 4);
+        world_step(&mut pool, 1. / 60., 4);
+        with_executor(host.clone(), || world_step(&mut hosted, 1. / 60., 4));
+        for other in [&pool, &hosted] {
+            assert_eq!(
+                crate::recording::hash_world_state_deep(&serial),
+                crate::recording::hash_world_state_deep(other)
+            );
+            assert_eq!(serial.body_move_events.len(), other.body_move_events.len());
+        }
+    }
+    let seen = host.0.lock().unwrap();
+    for kind in [
+        TaskType::Pairs,
+        TaskType::TreeRebuild,
+        TaskType::Finalize,
+        TaskType::Continuous,
+    ] {
+        assert!(seen.contains(&kind), "{kind:?} missing from {seen:?}");
+    }
+}

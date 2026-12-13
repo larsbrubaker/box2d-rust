@@ -32,6 +32,9 @@ const MAX_CONTINUOUS_SENSOR_HITS: usize = 8;
 const CORE_FRACTION: f32 = 0.25;
 
 struct ContinuousContext {
+    // Most sweeps have one shape. Retain its bounds inline.
+    first_box: Option<Aabb>,
+    more_boxes: Vec<Aabb>,
     fast_body_id: i32,
     fast_shape_id: i32,
     fast_min_extent: f32,
@@ -259,6 +262,41 @@ fn continuous_query_callback(world: &World, ctx: &mut ContinuousContext, user_da
 
 /// Continuous collision of dynamic versus static. (b2SolveContinuous)
 pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) {
+    let sweep = compute_sweep(world, body_sim_index);
+    publish_sweep(world, body_sim_index, dt, sweep);
+}
+
+/// Swept queries skip other bullets, so all workers can share the same
+/// pre-publication world. Keep host callbacks on the caller.
+pub(super) fn solve_bullets(world: &mut World, ids: &[i32], dt: f32) {
+    let workers = world.worker_count as usize;
+    let count = workers.min(ids.len().div_ceil(32));
+    if count < 2 || world.pre_continuous_fcn.is_some() || world.custom_filter_fcn.is_some() {
+        for &i in ids {
+            solve_continuous(world, i, dt);
+        }
+        return;
+    }
+    let size = ids.len().div_ceil(count);
+    let mut results = Vec::new();
+    results.resize_with(ids.len(), || None);
+    let jobs = ids.chunks(size).zip(results.chunks_mut(size));
+    crate::tasks::for_jobs(
+        crate::tasks::TaskType::Continuous,
+        workers,
+        jobs,
+        |(chunk, slots)| {
+            for (&id, slot) in chunk.iter().zip(slots) {
+                *slot = Some(compute_sweep(world, id));
+            }
+        },
+    );
+    world.task_count += count as i32;
+    for (&id, slot) in ids.iter().zip(results) {
+        publish_sweep(world, id, dt, slot.unwrap());
+    }
+}
+fn compute_sweep(world: &World, body_sim_index: i32) -> ContinuousContext {
     let fast_body_sim = world.solver_sets[AWAKE_SET as usize].body_sims[body_sim_index as usize];
     debug_assert!(fast_body_sim.flags & body_flags::IS_FAST != 0);
 
@@ -279,6 +317,8 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) 
     let fast_body_id = fast_body_sim.body_id;
 
     let mut ctx = ContinuousContext {
+        first_box: None,
+        more_boxes: Vec::new(),
         fast_body_id,
         fast_shape_id: NULL_INDEX,
         fast_min_extent: fast_body_sim.min_extent,
@@ -320,7 +360,11 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) 
 
             // Store this to avoid double computation in the case there is no
             // impact event
-            world.shapes[shape_id as usize].aabb = box2;
+            if ctx.first_box.is_none() {
+                ctx.first_box = Some(box2);
+            } else {
+                ctx.more_boxes.push(box2);
+            }
         }
 
         // No continuous collision for sensors (but still need the updated
@@ -359,6 +403,16 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) 
         shape_id = next_shape_id;
     }
 
+    ctx
+}
+fn publish_sweep(world: &mut World, body_sim_index: i32, dt: f32, ctx: ContinuousContext) {
+    let ContinuousContext {
+        fast_body_id,
+        sweep,
+        base,
+        ..
+    } = ctx;
+    let mut shape_id;
     // Apply the deferred time-of-impact flag (the C sets it inside the
     // callback through the sim pointer)
     if ctx.had_time_of_impact {
@@ -449,12 +503,13 @@ pub(super) fn solve_continuous(world: &mut World, body_sim_index: i32, dt: f32) 
         }
 
         // Prepare AABBs for broad-phase
+        let mut boxes = ctx.first_box.into_iter().chain(ctx.more_boxes);
         let mut enlarge_bounds = false;
         shape_id = world.bodies[fast_body_id as usize].head_shape_id;
         while shape_id != NULL_INDEX {
             let shape = &mut world.shapes[shape_id as usize];
 
-            // shape->aabb is still valid from above
+            shape.aabb = boxes.next().unwrap();
 
             if !aabb_contains(shape.fat_aabb, shape.aabb) {
                 let margin = shape.aabb_margin;

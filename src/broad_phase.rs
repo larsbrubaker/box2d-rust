@@ -455,12 +455,25 @@ fn find_pairs(world: &World, range: std::ops::Range<usize>) -> Vec<u64> {
 /// kinematic trees and clears the move buffer. (b2UpdateBroadPhasePairs —
 /// b2FindPairsTask/b2UpdateTreesTask)
 pub fn update_broad_phase_pairs(world: &mut World) {
+    if find_and_create_pairs(world) {
+        world.broad_phase.rebuild_moved();
+    }
+}
+
+impl BroadPhase {
+    pub(crate) fn rebuild_moved(&mut self) {
+        self.trees[BodyType::Dynamic as usize].rebuild(false);
+        self.trees[BodyType::Kinematic as usize].rebuild(false);
+    }
+}
+
+pub(crate) fn find_and_create_pairs(world: &mut World) -> bool {
     world.broad_phase.validate_moved_proxies();
 
     let move_count = world.broad_phase.move_array.len();
 
     if move_count == 0 {
-        return;
+        return false;
     }
 
     // Worker-local buffers avoid synchronization in the tree query. Keep
@@ -477,6 +490,7 @@ pub fn update_broad_phase_pairs(world: &mut World) {
         let shared = &*world;
         let mut results = vec![Vec::new(); workers];
         crate::tasks::for_jobs(
+            crate::tasks::TaskType::Pairs,
             world.worker_count as usize,
             results.iter_mut().enumerate(),
             |(j, out)| {
@@ -493,12 +507,6 @@ pub fn update_broad_phase_pairs(world: &mut World) {
         }
         keys
     };
-
-    // Rebuild the collision tree for dynamic and kinematic bodies to keep
-    // their query performance good. In C this runs as a task in parallel with
-    // the narrow-phase; the serial fallback runs it here. (b2UpdateTreesTask)
-    world.broad_phase.trees[BodyType::Dynamic as usize].rebuild(false);
-    world.broad_phase.trees[BodyType::Kinematic as usize].rebuild(false);
 
     // Contact IDs determine graph coloring and hence constraint solve order.
     // Canonical keys make this independent of proxy allocation and tree traversal.
@@ -519,6 +527,7 @@ pub fn update_broad_phase_pairs(world: &mut World) {
     world.broad_phase.move_array.clear();
 
     world.validate_solver_sets();
+    true
 }
 
 #[cfg(test)]

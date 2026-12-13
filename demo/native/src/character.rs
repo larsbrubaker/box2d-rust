@@ -69,7 +69,7 @@ impl samples::Sample {
         }
         if let Some(g) = &mut self.ghost {
             if i == 0 {
-                g.speed = 1. + 99. * t;
+                g.speed = ((1. + 99. * t) * 10.).round_ties_even() / 10.;
             } else {
                 g.launch(&mut self.sim);
             }
@@ -82,11 +82,12 @@ impl samples::Sample {
                 }
                 11 => m.follow = !m.follow,
                 _ => {
-                    m.tuning[i] = t * if i == 6 {
+                    let max = if i == 6 {
                         100.
                     } else {
                         box2d_wasm::DynamicMover::CONTROLS[i].1
                     };
+                    m.tuning[i] = box2d_wasm::DynamicMover::slider_value(i, max, t);
                     let [a, b, c, d, e, f, g, h, j, k] = m.tuning;
                     self.sim.mover_set_params(a, b, c, d, e, f, g, h, j, k);
                 }

@@ -116,6 +116,7 @@ pub fn solve(world: &mut World, context: &StepContext) {
         world.profile.solver_setup = get_milliseconds_and_reset(&mut setup_ticks);
         world.task_count += 1;
         let (components, elapsed) = crate::tasks::join(
+            crate::tasks::TaskType::IslandSplit,
             world.worker_count as usize,
             move || {
                 let start = get_ticks();
@@ -360,9 +361,7 @@ pub fn solve(world: &mut World, context: &StepContext) {
         let bullet_ticks = get_ticks();
         // Fast bullet bodies. Note: a bullet body may be moving slow.
         // (b2BulletBodyTask)
-        for &sim_index in &bullet_bodies {
-            super::continuous::solve_continuous(world, sim_index, context.dt);
-        }
+        super::continuous::solve_bullets(world, &bullet_bodies, context.dt);
 
         // Serially enlarge broad-phase proxies for bullet shapes.
         // This loop has non-deterministic order in C but it shouldn't affect

@@ -258,6 +258,7 @@ pub fn overlap_sensors(world: &mut crate::world::World) {
     } else {
         let size = sensor_count.div_ceil(n);
         crate::tasks::for_jobs(
+            crate::tasks::TaskType::Sensors,
             tasks.len(),
             world
                 .sensors

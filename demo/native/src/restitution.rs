@@ -110,18 +110,42 @@ impl Experiment {
         }
         rows
     }
-    pub fn adjust(&mut self, key: Setting, t: f32) {
+    pub fn adjust(&mut self, key: Setting, t: f32, rotated: bool) -> bool {
+        let scale = if rotated { 10. } else { 100. };
+        let prior = (
+            self.bounce,
+            self.spin,
+            self.stack,
+            self.gravity,
+            self.friction,
+            self.safety,
+            self.boxes,
+            self.iterations,
+            self.propagate,
+        );
         match key {
-            Bounce => self.bounce = (t * 100.).round() / 100.,
+            Bounce => self.bounce = (t * scale).round_ties_even() / scale,
             Spin => self.spin = (t * 200.).round() / 100.,
             Stack => self.stack = (t * 3.).round() as usize,
             Gravity => self.gravity = !self.gravity,
-            Friction => self.friction = (t * 100.).round() / 100.,
-            Safety => self.safety = (t * 50.).round().max(1.) / 100.,
+            Friction => self.friction = (t * scale).round_ties_even() / scale,
+            Safety => self.safety = ((0.01 + 0.49 * t) * 100.).round_ties_even() / 100.,
             Shape => self.boxes = !self.boxes,
-            Iterations => self.iterations = (t * 63.).round() as i32,
+            Iterations => self.iterations = (t * 8.).round() as i32,
             Propagation => self.propagate = !self.propagate,
         }
+        prior
+            != (
+                self.bounce,
+                self.spin,
+                self.stack,
+                self.gravity,
+                self.friction,
+                self.safety,
+                self.boxes,
+                self.iterations,
+                self.propagate,
+            )
     }
     pub fn build(&mut self, name: &str, s: &mut SimWorld, lines: &mut Vec<[f32; 4]>) {
         self.hit = false;
@@ -133,14 +157,20 @@ impl Experiment {
         lines.clear();
         let weightless =
             name == "Box Restitution" || (name == "Circle Stack Restitution" && !self.gravity);
-        s.rebuild_scene(if weightless { 0. } else { -10. });
+        let create_ground = s.body_count() == 0;
+        if !create_ground {
+            s.clear_experiment_bodies();
+        }
+        s.set_gravity(0., if weightless { 0. } else { -10. });
         s.restitution_settings(self.iterations, self.propagate);
         match name {
             "Varying" | "Circle Restitution" => {
                 let varying = name == "Varying";
                 let n = if varying { 40 } else { 10 };
                 let h = if varying { 40. } else { 20. };
-                s.add_segment(-h, 0., h, 0.);
+                if create_ground {
+                    s.add_segment(-h, 0., h, 0.);
+                }
                 let mut e = 0f32;
                 for i in 0..n {
                     let x = (2 * i + 1 - n) as f32;
@@ -161,7 +191,9 @@ impl Experiment {
                 }
             }
             "Single Box Restitution" | "Single Circle Restitution" => {
-                s.add_segment(-4., 0., 4., 0.);
+                if create_ground {
+                    s.add_segment(-4., 0., 4., 0.);
+                }
                 let circle = name == "Single Circle Restitution";
                 let y = if circle { 10. } else { 5. };
                 self.max_y = y;
@@ -176,14 +208,18 @@ impl Experiment {
                 lines.push([-4., y + 0.5, 4., y + 0.5]);
             }
             "Two Box Restitution" => {
-                s.add_segment(-10., 0., 10., 0.);
+                if create_ground {
+                    s.add_segment(-10., 0., 10., 0.);
+                }
                 for (x, y) in [(0., 0.5), (0.1, 6.)] {
                     let b = s.add_body(x, y, 0., 2);
                     s.attach_box(b, 0.5, 0.5, 0., 0., 0., 1., 0.6, 0.9);
                 }
             }
             "Rotated Box Restitution" => {
-                s.add_segment(-25., 0., 25., 0.);
+                if create_ground {
+                    s.add_segment(-25., 0., 25., 0.);
+                }
                 for i in 0..12 {
                     let b = s.add_body(
                         2. * i as f32 - 11.,
@@ -197,8 +233,10 @@ impl Experiment {
                 lines.push([-12., 10.5, 12., 10.5]);
             }
             "Restitution Propagation" => {
-                let floor = s.add_body(0., -1., 0., 0);
-                s.attach_box(floor, 40., 1., 0., 0., 0., 1., 0.6, 0.);
+                if create_ground {
+                    let floor = s.add_body(0., -1., 0., 0);
+                    s.attach_box(floor, 40., 1., 0., 0., 0., 1., 0.6, 0.);
+                }
                 for i in 0..3 {
                     let x = 4. * (i as f32 - 1.);
                     for k in 0..i {
@@ -212,8 +250,10 @@ impl Experiment {
                 }
             }
             "Circle Stack Restitution" | "Box Restitution" => {
-                let floor = s.add_body(0., -1., 0., 0);
-                s.attach_box(floor, 40., 1., 0., 0., 0., 1., 0., 0.);
+                if create_ground {
+                    let floor = s.add_body(0., -1., 0., 0);
+                    s.attach_box(floor, 40., 1., 0., 0., 0., 1., 0., 0.);
+                }
                 let b = if name == "Box Restitution" {
                     let b = s.add_body(0., 0.25 + 2.5 * s.dt(), 0., 2);
                     s.attach_box(b, 1., 0.25, 0., 0., 0., 1., 0., self.bounce);

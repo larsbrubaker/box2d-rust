@@ -15,7 +15,27 @@ Initialize the reference submodule and run
 The catalog test compares the group and title of every registration against
 the C++ samples. The simulation test opens all 155 entries and advances 120
 ticks, checking finite transforms or the output of world-free geometry demos.
-Numerical and control parity require additional per-sample checks.
+Run `cargo test --release --manifest-path demo/native/Cargo.toml upstream_`
+to check the larger release scenes as well.
+
+The fixtures in `src/upstream.rs` and its accompanying text files come from
+a separate headless build of upstream 1b7aa84. Neither Studio nor the Rust
+engine links to that build.
+
+- For 154 scenes we compare the initial state and 120 steps at 60 Hz with one
+  worker. Wave Drop uses seed 12345. Each trajectory folds the upstream world
+  hash and a separate stream of body, joint and contact counts using FNV-1a
+  on 64-bit values. Release fixtures override scenes that differ by build mode.
+- Keyboard fixtures exercise 15 scenes. The debug control suite checks 353
+  control positions across 77 scenes, each starting from a fresh scene.
+  It toggles or activates discrete controls and samples sliders at 25% and
+  63%. The expected result folds the state hash and counts over 11 frames.
+- Replay starts without a world. Recording tests load upstream files, check
+  playback and seek, and exercise both precision modes in the engine.
+
+These checks detect changes in body motion and counts. They cannot establish
+that every drawing, query annotation, text entry, sequence of inputs or
+long-running simulation matches upstream.
 
 The build compresses editable JSON construction commands in scenes/.
 Each array starts with a SimWorld method name followed by its arguments.
@@ -44,21 +64,23 @@ interactive controls, and additional scene builders.
   Bullet Thin Plate compares crossing counts for polygon and chain surfaces.
 - Record and stop a simulation, then scrub the timeline or step with comma
   and period. Hold Shift to move five frames. Save writes a .b2rec file to
-  Downloads on desktop or uses the browser download mechanism. Drop a Rust
-  recording on the viewport to reopen it. Native and browser builds share
-  the same fixed-width snapshot and recording schema and must use the same
-  position precision. Recordings contain physics operations, not editor state.
+  Downloads on desktop or uses the browser download mechanism. Drop a
+  recording on the viewport to reopen it. The viewer includes object and
+  query inspection, looping, playback speed and cancellable seek indexing.
+- Open Solver to adjust the simulation rate, substeps, restitution iterations,
+  contact recycling and native worker count. You can toggle sleeping, warm
+  starting, continuous collision and bounce propagation.
 
-## Outstanding differences from upstream 1b7aa84
+## Compatibility
 
-- The Rust solver uses scoped workers for large batches. It lacks the full
-  upstream scheduler, including concurrent island splitting.
-  Dynamic tree optimizations and lifecycle validation still need comparison.
-- Replay accepts Rust seed snapshots. C recordings use native structure
-  layouts. Viewer controls, query inspection and selection need further
-  comparison against the upstream viewer.
-- Some default recipes use reduced benchmark counts. Several event,
-  shape and other samples still use simplified setups,
-  controls or runtime logic. Buoyancy uses a fixed irregular gravel polygon.
-- Studio uses single precision, including the far-world samples, and targets
-  desktop viewports at least 960 by 610 pixels.
+Studio uses AGG GUI controls, single precision and a desktop viewport of at
+least 960 by 610 pixels. The browser runs on one thread. Native builds can
+use up to 32 workers. The engine also supports double precision.
+
+Native and browser builds exchange Rust recordings (format 3.4, snapshot 3)
+of the same position precision. These store physics operations and world
+state. They do not save the editor layout. The Rust reader also accepts
+matching-precision upstream Box2D 4.1 recordings with a supported 64-bit
+little-endian snapshot 15 layout, with or without validation enabled.
+Studio always writes the Rust format, which the C viewer cannot open.
+Upstream refuses to record worlds with custom filtering or pre-solve callbacks.

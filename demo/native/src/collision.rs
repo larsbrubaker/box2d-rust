@@ -206,15 +206,16 @@ impl Query {
     pub fn adjust(&mut self, i: usize, t: f32) {
         let f = t.clamp(0., 1.);
         self.slider = matches!(i, 1 | 3..=6 | 10 | 18).then_some(i);
+        let hundredths = |x: f32| (100. * x).round_ties_even() / 100.;
         match i {
             0 | 2 => {
                 self.types[i / 2] = (self.types[i / 2] + 1) % 4;
                 self.cache.count = 0;
             }
-            1 | 3 => self.radius[i / 2] = 0.5 * f,
-            4 => self.pos.x = 4. * f - 2.,
-            5 => self.pos.y = 4. * f - 2.,
-            6 => self.angle = PI * (2. * f - 1.),
+            1 | 3 => self.radius[i / 2] = hundredths(0.5 * f),
+            4 => self.pos.x = hundredths(4. * f - 2.),
+            5 => self.pos.y = hundredths(4. * f - 2.),
+            6 => self.angle = hundredths(PI * (2. * f - 1.)),
             7 => self.indices = !self.indices,
             8 => self.option = !self.option,
             9 => {
@@ -227,7 +228,7 @@ impl Query {
                 self.angle = 0.;
             }
             12..=17 => self.manifold.flags[i - 12] ^= true,
-            18 => self.manifold.round = 0.4 * f,
+            18 => self.manifold.round = (4. * f).round_ties_even() / 10.,
             _ => unreachable!(),
         }
     }

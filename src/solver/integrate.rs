@@ -1,6 +1,6 @@
 // Body integration and finalization from solver.c: b2IntegrateVelocitiesTask,
 // b2IntegratePositionsTask, and b2FinalizeBodiesTask. Large awake
-// ranges use scoped workers for integration. Finalization runs inline.
+// ranges use scoped workers for integration and final transforms.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -117,9 +117,54 @@ pub(super) fn integrate_positions(world: &mut World, context: &StepContext) {
     });
 }
 
-/// (b2FinalizeBodiesTask — serial over the whole awake range on worker 0.
-/// Bullet body sim indices collect into `bullet_bodies` instead of the C
-/// atomic-indexed arena array.)
+// Compute transforms on disjoint ranges, then publish moves, sleep bits
+// and shape changes in body order. Motion thresholds use unrounded deltas.
+fn finish_transform(
+    sim: &mut crate::body::BodySim,
+    state: &mut crate::body::BodyState,
+    inv_time_step: f32,
+    time_step: f32,
+) -> (f32, f32) {
+    let v = state.linear_velocity;
+    let w = state.angular_velocity;
+
+    debug_assert!(is_valid_vec2(v));
+    debug_assert!(is_valid_float(w));
+
+    sim.center = offset_pos(sim.center, state.delta_position);
+    sim.transform.q = normalize_rot(mul_rot(state.delta_rotation, sim.transform.q));
+
+    // Use the velocity of the farthest point on the body to account for
+    // rotation.
+    let max_velocity = length(v) + abs_float(w) * sim.max_extent;
+
+    // Sleep needs to observe position correction as well as true velocity.
+    let max_delta_position =
+        length(state.delta_position) + abs_float(state.delta_rotation.s) * sim.max_extent;
+
+    // Position correction is not as important for sleep as true velocity.
+    let position_sleep_factor = 0.5;
+    let sleep_velocity = max_float(
+        max_velocity,
+        position_sleep_factor * inv_time_step * max_delta_position,
+    );
+
+    // reset state deltas
+    state.delta_position = VEC2_ZERO;
+    state.delta_rotation = ROT_IDENTITY;
+
+    sim.transform.p = offset_pos(
+        sim.center,
+        neg(rotate_vector(sim.transform.q, sim.local_center)),
+    );
+
+    (
+        sleep_velocity,
+        max_float(max_delta_position, max_velocity * time_step),
+    )
+}
+
+/// b2FinalizeBodiesTask
 pub(super) fn finalize_bodies(
     world: &mut World,
     context: &StepContext,
@@ -135,43 +180,39 @@ pub(super) fn finalize_bodies(
     let awake_body_count = world.solver_sets[AWAKE_SET as usize].body_sims.len();
     debug_assert!(awake_body_count <= world.body_move_events.len());
 
+    let workers = world.worker_count as usize;
+    let count = workers.min(awake_body_count.div_ceil(1024));
+    let mut motions = Vec::new();
+    if count > 1 {
+        let size = awake_body_count.div_ceil(count);
+        motions.resize(awake_body_count, (0., 0.));
+        let set = &mut world.solver_sets[AWAKE_SET as usize];
+        let jobs = set
+            .body_sims
+            .chunks_mut(size)
+            .zip(set.body_states.chunks_mut(size))
+            .zip(motions.chunks_mut(size));
+        crate::tasks::for_jobs(
+            crate::tasks::TaskType::Finalize,
+            workers,
+            jobs,
+            |((sims, states), out)| {
+                for ((sim, state), slot) in sims.iter_mut().zip(states).zip(out) {
+                    *slot = finish_transform(sim, state, inv_time_step, time_step);
+                }
+            },
+        );
+        world.task_count += count as i32;
+    }
     for sim_index in 0..awake_body_count {
         let mut state = world.solver_sets[AWAKE_SET as usize].body_states[sim_index];
         let mut sim = world.solver_sets[AWAKE_SET as usize].body_sims[sim_index];
 
-        let v = state.linear_velocity;
-        let w = state.angular_velocity;
-
-        debug_assert!(is_valid_vec2(v));
-        debug_assert!(is_valid_float(w));
-
-        sim.center = offset_pos(sim.center, state.delta_position);
-        sim.transform.q = normalize_rot(mul_rot(state.delta_rotation, sim.transform.q));
-
-        // Use the velocity of the farthest point on the body to account for
-        // rotation.
-        let max_velocity = length(v) + abs_float(w) * sim.max_extent;
-
-        // Sleep needs to observe position correction as well as true velocity.
-        let max_delta_position =
-            length(state.delta_position) + abs_float(state.delta_rotation.s) * sim.max_extent;
-
-        // Position correction is not as important for sleep as true velocity.
-        let position_sleep_factor = 0.5;
-        let sleep_velocity = max_float(
-            max_velocity,
-            position_sleep_factor * inv_time_step * max_delta_position,
-        );
-
-        // reset state deltas
-        state.delta_position = VEC2_ZERO;
-        state.delta_rotation = ROT_IDENTITY;
-
-        sim.transform.p = offset_pos(
-            sim.center,
-            neg(rotate_vector(sim.transform.q, sim.local_center)),
-        );
-
+        let (sleep_velocity, max_motion) = if motions.is_empty() {
+            finish_transform(&mut sim, &mut state, inv_time_step, time_step)
+        } else {
+            motions[sim_index]
+        };
         let body_id = sim.body_id;
 
         // cache miss here, however I need the shape list below
@@ -225,7 +266,7 @@ pub(super) fn finalize_bodies(
             world.bodies[body_id as usize].sleep_time = 0.0;
 
             let safety_factor = world.bodies[body_id as usize].safety_factor;
-            let max_motion = max_float(max_delta_position, max_velocity * time_step);
+
             if body_type == BodyType::Dynamic
                 && enable_continuous
                 && max_motion > safety_factor * sim.min_extent
@@ -354,6 +395,7 @@ pub(super) fn for_chunks<T: Send>(
     let size = items.len().div_ceil(count).next_multiple_of(stride);
     let chunks = items.len().div_ceil(size);
     crate::tasks::for_jobs(
+        crate::tasks::TaskType::Solver,
         workers as usize,
         items.chunks_mut(size).enumerate(),
         |(i, chunk)| run(i * size, chunk),

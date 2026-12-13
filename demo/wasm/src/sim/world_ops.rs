@@ -228,3 +228,15 @@ impl SimWorld {
         *self = next;
     }
 }
+
+impl SimWorld {
+    /// The restitution samples keep slot zero (the floor) and discard
+    /// every subsequent demo handle before recreating the experiment.
+    pub fn clear_experiment_bodies(&mut self) {
+        self.mouse_up();
+        for i in 1..self.bodies.len() {
+            self.destroy_body(i);
+        }
+        self.bodies.truncate(1);
+    }
+}

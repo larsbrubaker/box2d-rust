@@ -344,7 +344,13 @@ impl Studio {
         }
         let name = self.name();
         if let Some(e) = &mut self.sample.experiment {
-            e.adjust(key, ((self.mouse.x - x) / 122.).clamp(0., 1.) as f32);
+            if !e.adjust(
+                key,
+                ((self.mouse.x - x) / 122.).clamp(0., 1.) as f32,
+                name == "Rotated Box Restitution",
+            ) {
+                return;
+            }
             if matches!(
                 key,
                 restitution::Setting::Iterations | restitution::Setting::Propagation

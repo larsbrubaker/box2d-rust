@@ -123,3 +123,101 @@ fn upstream_keyboard() {
     }
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+// Default DrawControls actions from the headless reference, one at a time
+// on fresh debug-size scenes. Select the next combo option or exercise the
+// slider at 25% and 63%. Compare state and counts at activation and after
+// each of ten steps. Text-entry and drawing have separate interaction tests.
+#[cfg(debug_assertions)]
+#[test]
+fn upstream_control_trajectories() {
+    let mut errors = vec![];
+    for row in include_str!("controls.txt").lines() {
+        let mut fields = row.split('|');
+        let (group, scene) = fields.next().unwrap().split_once('/').unwrap();
+        let k: usize = fields.next().unwrap().parse().unwrap();
+        let label = fields.next().unwrap();
+        let g = GROUPS.iter().position(|&n| n == group).unwrap();
+        let i = SCENES[g].iter().position(|n| n.0 == scene).unwrap();
+        for t in [0.25, 0.63] {
+            let mut a = Studio {
+                bounds: Rect::new(0., 0., 1200., 760.),
+                ..Default::default()
+            };
+            a.load(g, i);
+            a.mouse.x = 998. + 182. * t;
+            let s = &mut a.sample;
+            if scene.ends_with("Wave Drop") {
+                s.sim = SimWorld::new(SCENES[g][i].2);
+                s.controls = Some(Box::new(wave::Wave::seeded(
+                    &mut s.sim,
+                    scene.starts_with("Rough"),
+                    12345,
+                )));
+            }
+            if s.controls.is_some() || s.bodies.is_some() {
+                let ix = match scene {
+                    "Wind" if k > 1 => k + 1,
+                    "Wave Drop" | "Rough Wave Drop" if k > 5 => k + 1,
+                    _ => k,
+                };
+                a.act(Action::Body(ix));
+            } else if let Some(q) = &s.query {
+                let index = q.controls()[k].0;
+                a.act(Action::Query(index));
+            } else if let Some(panel) = &s.joint_panel {
+                let field = panel.visible().nth(k).unwrap().field;
+                a.act(Action::Joint(field));
+            } else if let Some(e) = &s.experiment {
+                if label == "Reset" {
+                    a.act(Action::Reset)
+                } else {
+                    let field = e.controls(scene)[k + 2].0;
+                    a.mouse.x = 122. * t;
+                    a.adjust_experiment(field, 0.);
+                }
+            } else if group == "Character" {
+                s.tune_character(k, t as f32);
+            } else if scene == "Locked Joints" {
+                s.toggle_lock(k);
+            } else if scene == "Dynamic Tree" {
+                a.act(Action::Tree(k));
+            } else if scene == "Chain Builder" {
+                s.chain_outline(!s.merged);
+            } else if scene == "Cast World" {
+                a.act(Action::WorldQuery(match k {
+                    0..=2 => k + 15,
+                    15 => 14,
+                    _ => k - 3,
+                }));
+            } else if scene == "Overlap World" {
+                if k < 15 {
+                    a.act(Action::WorldQuery(k));
+                } else {
+                    s.world_query.as_mut().unwrap().kind = k - 14;
+                }
+            } else {
+                panic!("{scene}");
+            }
+
+            let mut h = 14695981039346656037;
+            for frame in 0..=10 {
+                if frame > 0 {
+                    a.advance();
+                }
+                h = fold(
+                    h,
+                    u64::from_str_radix(&a.sample.sim.state_hash(), 16).unwrap(),
+                );
+                for n in a.sample.sim.simulation_counts() {
+                    h = fold(h, n as u64);
+                }
+            }
+            let expected = fields.next().unwrap();
+            if format!("{h:016x}") != expected {
+                errors.push(format!("{group}/{scene}: {label} at {t}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+}

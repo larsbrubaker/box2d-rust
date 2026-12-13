@@ -193,12 +193,17 @@ impl DynamicMover {
             tuning: [7., 0.1, 6., 3., 20., 8., 1.5, 0.5, 5., 0.8],
         }
     }
+    pub fn slider_value(i: usize, max: f32, t: f32) -> f32 {
+        let digits = [0, 2, 0, 1, 0, 1, 1, 2, 0, 1][i];
+        let value = max * t.clamp(0., 1.);
+        format!("{value:.digits$}").parse().unwrap()
+    }
     pub fn tune(&mut self, s: &mut SimWorld, i: usize, t: f32) {
         match i {
             10 => self.side = !self.side,
             11 => self.follow = !self.follow,
             _ => {
-                self.tuning[i] = Self::CONTROLS[i].1 * t.clamp(0., 1.);
+                self.tuning[i] = Self::slider_value(i, Self::CONTROLS[i].1, t);
                 if i == 6 {
                     body_set_gravity_scale(&mut s.world, self.body, self.tuning[i]);
                 }

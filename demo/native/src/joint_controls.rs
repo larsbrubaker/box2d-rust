@@ -350,6 +350,26 @@ impl Panel {
         };
         if key == Count {
             v = v.round();
+        } else if drag {
+            // Round to the sample's slider display precision, including
+            // ties to even and decimal midpoints represented as f32.
+            let digits = match (self.name, key) {
+                (_, Scale | ArmSpring | HeadSpring | Head)
+                | ("Ragdoll", Friction)
+                | ("Scissor Lift" | "Gear Lift", Speed) => 2,
+                (_, Tension | Compression) => 3,
+                ("Bridge" | "Driving", Hertz) => 0,
+                ("Theo Jansen", Speed)
+                | ("Driving", Strength)
+                | ("Breakable", Gravity)
+                | (
+                    _,
+                    BreakForce | GravityScale | Post | SpringDamping | Length | Min | Max | Hertz
+                    | Damping | Translation | LinearDamping | AngularDamping | JointDamping,
+                ) => 1,
+                _ => 0,
+            };
+            v = format!("{v:.digits$}").parse().unwrap();
         }
         if v == c.value {
             return drag;
@@ -521,7 +541,9 @@ impl Panel {
                 ("Door", Limit) => s.revolute_enable_limit(j, v != 0.),
                 _ => unreachable!(),
             }
-            s.joint_wake_bodies(j);
+            if self.name != "Cantilever" {
+                s.joint_wake_bodies(j);
+            }
         }
     }
     pub fn before_step(&mut self, s: &mut SimWorld, keys: [bool; 4]) {

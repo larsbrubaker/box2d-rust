@@ -225,7 +225,7 @@ impl Controls for Batch {
             1 => f.rows = (1000. * t).round() as usize,
             2 => f.cols = (1000. * t).round() as usize,
             3 => f.fill = t,
-            4 => f.grid = 0.5 + 1.5 * t,
+            4 => f.grid = ((0.5 + 1.5 * t) * 100.).round_ties_even() / 100.,
             5 => f.ratio = 1. + 9. * t,
             6 => f.top = !f.top,
             _ => {

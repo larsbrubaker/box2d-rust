@@ -9,7 +9,7 @@
 
 use super::collide::collide;
 use super::World;
-use crate::broad_phase::update_broad_phase_pairs;
+use crate::broad_phase::find_and_create_pairs;
 use crate::math_functions::{is_valid_float, min_float};
 use crate::sensor::overlap_sensors;
 use crate::solver::{make_soft, solve, StepContext};
@@ -43,6 +43,7 @@ pub struct WorldStep<'a> {
     start: crate::timer::Ticks,
     context: StepContext,
     stage: StepStage,
+    rebuild: bool,
 }
 
 pub fn world_begin_step(
@@ -142,6 +143,7 @@ pub fn world_begin_step(
         start: step_ticks,
         context,
         stage: StepStage::Pairs,
+        rebuild: false,
     })
 }
 
@@ -151,12 +153,12 @@ pub fn world_continue_step(step: &mut WorldStep<'_>) -> bool {
     let ticks = get_ticks();
     step.stage = match step.stage {
         StepStage::Pairs => {
-            update_broad_phase_pairs(world);
+            step.rebuild = find_and_create_pairs(world);
             world.profile.pairs = get_milliseconds(ticks);
             StepStage::Collide
         }
         StepStage::Collide => {
-            collide(world, &step.context);
+            collide(world, step.rebuild);
             world.profile.collide = get_milliseconds(ticks);
             if step.context.dt > 0. {
                 StepStage::Solve

@@ -19,7 +19,7 @@ use crate::math_functions::{
     aabb_overlaps, abs_float, distance, dot, inv_mul_rot, inv_mul_world_transforms, invert_rot,
     max_float, min_float, mul_rot, rotate_vector, sub, sub_pos, Rot,
 };
-use crate::solver::StepContext;
+
 use crate::solver_set::{SolverSet, AWAKE_SET, FIRST_SLEEPING_SET};
 use crate::types::BodyType;
 
@@ -292,7 +292,7 @@ fn remove_non_touching_contact(world: &mut World, set_index: i32, local_index: i
 }
 
 /// Narrow-phase collision. (b2Collide)
-pub(super) fn collide(world: &mut World, _context: &StepContext) {
+pub(super) fn collide(world: &mut World, rebuild: bool) {
     let update = ContactUpdateContext::new(world);
     let capacity = world.contact_id_pool.id_capacity() as u32;
     let (head_sets, tail) = world.solver_sets.split_at_mut(AWAKE_SET as usize);
@@ -314,6 +314,9 @@ pub(super) fn collide(world: &mut World, _context: &StepContext) {
         task.recycled_contact_count = 0;
     }
     if count == 0 {
+        if rebuild {
+            world.broad_phase.rebuild_moved();
+        }
         return;
     }
     // Preserve host callback order and thread affinity when pre-solve is installed.
@@ -329,42 +332,61 @@ pub(super) fn collide(world: &mut World, _context: &StepContext) {
         .iter_mut()
         .map(|c| c.contact_sims.as_mut_slice())
         .chain(std::iter::once(awake.contact_sims.as_mut_slice()));
-    if n == 1 {
-        for contact in arrays.flatten() {
-            collide_contact(&phase, contact, &mut tasks[0]);
-        }
-    } else {
-        // Partition at most n-1 times across all arrays. No contact copies or
-        // per-contact location list. Each task owns its transition bit set.
-        let size = count.div_ceil(n);
-        let mut jobs: Vec<Vec<&mut [ContactSim]>> = (0..n).map(|_| Vec::new()).collect();
-        let mut start = 0;
-        for mut array in arrays {
-            while !array.is_empty() {
-                let take = array.len().min(size - start % size);
-                let (part, rest) = array.split_at_mut(take);
-                jobs[start / size].push(part);
-                start += take;
-                array = rest;
+    // Narrow phase reads shape bounds, never the tree. Rebuild on a
+    // disjoint borrow while the caller processes contact manifolds.
+    let process = || {
+        if n == 1 {
+            for contact in arrays.flatten() {
+                collide_contact(&phase, contact, &mut tasks[0]);
+            }
+        } else {
+            // Partition at most n-1 times across all arrays. No contact copies or
+            // per-contact location list. Each task owns its transition bit set.
+            let size = count.div_ceil(n);
+            let mut jobs: Vec<Vec<&mut [ContactSim]>> = (0..n).map(|_| Vec::new()).collect();
+            let mut start = 0;
+            for mut array in arrays {
+                while !array.is_empty() {
+                    let take = array.len().min(size - start % size);
+                    let (part, rest) = array.split_at_mut(take);
+                    jobs[start / size].push(part);
+                    start += take;
+                    array = rest;
+                }
+            }
+            let run = |ranges: Vec<&mut [ContactSim]>, task: &mut super::TaskContext| {
+                for contact in ranges.into_iter().flatten() {
+                    collide_contact(&phase, contact, task);
+                }
+            };
+            crate::tasks::for_jobs(
+                crate::tasks::TaskType::Collide,
+                tasks.len(),
+                jobs.into_iter().zip(tasks.iter_mut()),
+                |(ranges, task)| run(ranges, task),
+            );
+            world.task_count += n as i32;
+            let (first, rest) = tasks[..n].split_first_mut().unwrap();
+            for task in rest {
+                first
+                    .contact_state_bit_set
+                    .in_place_union(&task.contact_state_bit_set);
             }
         }
-        let run = |ranges: Vec<&mut [ContactSim]>, task: &mut super::TaskContext| {
-            for contact in ranges.into_iter().flatten() {
-                collide_contact(&phase, contact, task);
-            }
-        };
-        crate::tasks::for_jobs(
-            tasks.len(),
-            jobs.into_iter().zip(tasks.iter_mut()),
-            |(ranges, task)| run(ranges, task),
+    };
+    if rebuild && world.worker_count > 1 {
+        crate::tasks::join(
+            crate::tasks::TaskType::TreeRebuild,
+            world.worker_count as usize,
+            || world.broad_phase.rebuild_moved(),
+            process,
         );
-        world.task_count += n as i32;
-        let (first, rest) = tasks[..n].split_first_mut().unwrap();
-        for task in rest {
-            first
-                .contact_state_bit_set
-                .in_place_union(&task.contact_state_bit_set);
+        world.task_count += 1;
+    } else {
+        if rebuild {
+            world.broad_phase.rebuild_moved();
         }
+        process();
     }
     // Serially update contact state. Process contact state changes, iterating
     // over set bits.
