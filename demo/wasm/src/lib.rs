@@ -17,7 +17,7 @@ pub fn compute_cos_sin(radians: f32) -> Vec<f32> {
 }
 
 /// Deterministic arctangent from the ported `b2Atan2`.
-#[wasm_bindgen]
+#[cfg_attr(not(feature = "studio"), wasm_bindgen)]
 pub fn atan2(y: f32, x: f32) -> f32 {
     m::atan2(y, x)
 }
@@ -57,5 +57,8 @@ mod interact;
 mod replay;
 mod sim;
 
+pub use collision_queries::*;
 pub use dynamic_tree_demo::TreeDemo;
+pub use geometry_demo::*;
+pub use interact::set_debug_flags;
 pub use sim::SimWorld;

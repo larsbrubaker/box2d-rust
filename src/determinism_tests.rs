@@ -1,3 +1,4 @@
+// FallingHinges oracle from upstream 617d32a (tunable CCD and fast-body recycling).
 // Port of test_determinism.c + the shared FallingHinges harness
 // (shared/determinism.c). This is the acceptance test for cross-platform
 // determinism: 80 hinged boxes fall, settle, and sleep; the step on which
@@ -158,14 +159,14 @@ fn update_falling_hinges(world: &World, data: &mut FallingHingeData) -> bool {
 }
 
 #[cfg(feature = "double-precision")]
-const EXPECTED_SLEEP_STEP: i32 = 313;
+const EXPECTED_SLEEP_STEP: i32 = 222;
 #[cfg(feature = "double-precision")]
-const EXPECTED_HASH: u32 = 0xF7C3082A;
+const EXPECTED_HASH: u32 = 0xE7586745;
 
 #[cfg(not(feature = "double-precision"))]
-const EXPECTED_SLEEP_STEP: i32 = 294;
+const EXPECTED_SLEEP_STEP: i32 = 274;
 #[cfg(not(feature = "double-precision"))]
-const EXPECTED_HASH: u32 = 0x006F0F5E;
+const EXPECTED_HASH: u32 = 0xE86690F4;
 
 // (test_determinism.c SingleMultithreadingTest, serial)
 #[test]

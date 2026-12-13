@@ -237,11 +237,12 @@ pub fn collide_polygons(polygon_a: &Polygon, polygon_b: &Polygon, xf: Transform)
     }
 
     let (separation_a, mut edge_a) = find_max_separation(&local_poly_a, &local_poly_b);
-    let (separation_b, mut edge_b) = find_max_separation(&local_poly_b, &local_poly_a);
-
     let radius = local_poly_a.radius + local_poly_b.radius;
-
-    if separation_a > speculative + radius || separation_b > speculative + radius {
+    if separation_a > speculative + radius {
+        return LocalManifold::default();
+    }
+    let (separation_b, mut edge_b) = find_max_separation(&local_poly_b, &local_poly_a);
+    if separation_b > speculative + radius {
         return LocalManifold::default();
     }
 

@@ -54,7 +54,7 @@ pub const REC_MAGIC: u32 = 0x43523242;
 /// op stream layout changes that keep the 32 byte header shape.
 /// (B2_REC_VERSION_MAJOR/MINOR)
 pub const REC_VERSION_MAJOR: u16 = 3;
-pub const REC_VERSION_MINOR: u16 = 2;
+pub const REC_VERSION_MINOR: u16 = 3;
 
 /// Mix a world position at full width, or the determinism gates would
 /// validate only to float precision and pass vacuously far from the origin.

@@ -203,6 +203,7 @@ pub fn rec_w_bodydef(buf: &mut Vec<u8>, v: &BodyDef) {
     rec_w_f32(buf, v.angular_damping);
     rec_w_f32(buf, v.gravity_scale);
     rec_w_f32(buf, v.sleep_threshold);
+    rec_w_f32(buf, v.safety_factor);
     rec_w_str(buf, &v.name);
     // userData: not preserved
     rec_w_u64(buf, 0);

@@ -1,0 +1,13 @@
+[
+["add_body",0,0,0,0],
+["attach_segment",0,-10,0,10,0],
+["attach_segment",0,-10,0,-10,10],
+["attach_segment",0,10,0,10,10],
+["add_body",-2,1,0,0],
+["attach_box_ex",1,1,1,0,0,0,0,0.6,0,true,true,false,false,false,0,0],
+["add_body",2,1,0,2],
+["attach_rounded_box_ex",2,0.5,0.5,0.5,1,true,true],
+["attach_box_ex",2,0.5,0.5,0,0,0,1,0.6,0,false,false,false,false,false,0,0],
+["add_body",-4,1,0,2],
+["attach_circle_ex",3,0,0,0.5,1,0.6,0,0,false,true,false,false,0,0]
+]

@@ -7,7 +7,7 @@
 // Rust port keeps that design (snapshots are build-specific) but writes
 // fields explicitly in declaration order; the layout hash mixes Rust struct
 // sizes, so Rust images are only accepted by a matching Rust build. The
-// recording OP STREAM stays byte-compatible with C; the seed snapshot blob is
+// recording stream is versioned separately. The seed snapshot blob is
 // inherently implementation-specific on both sides.
 //
 // SPDX-FileCopyrightText: 2026 Erin Catto
@@ -25,7 +25,7 @@ pub const SNAP_MAGIC: u32 = 0x32534E42;
 
 /// Bump this if any serialized data structure changes. (B2_SNAP_VERSION —
 /// restarted at 1 for the Rust field-order format)
-pub const SNAP_VERSION: u32 = 1;
+pub const SNAP_VERSION: u32 = 2;
 
 /// Image was built with validation (debug assertions). (B2_SNAP_FLAG_VALIDATION)
 pub const SNAP_FLAG_VALIDATION: u32 = 0x1;

@@ -1,0 +1,6 @@
+[
+["add_body",0,0,0,0],
+["attach_segment",0,-20,0,20,0],
+["create_human",0,25,1,0.03,5,0.5,1,false,0],
+["set_contact_tuning",240,0,2]
+]

@@ -261,3 +261,20 @@ fn body_state_api() {
     world.validate_contacts();
     world.validate_connectivity();
 }
+
+#[test]
+fn ccd_safety_factor_survives_restore() {
+    let mut w = World::new(&default_world_def());
+    let mut def = default_body_def();
+    assert_eq!(def.safety_factor, 0.5);
+    def.safety_factor = f32::NAN;
+    assert!(create_body(&mut w, &def).is_null());
+    def.safety_factor = 0.1;
+    let id = create_body(&mut w, &def);
+    let image = crate::recording::world_snapshot(&w);
+    body_set_safety_factor(&mut w, id, 0.0);
+    body_set_safety_factor(&mut w, id, -1.0);
+    assert_eq!(body_get_safety_factor(&w, id), 0.0);
+    assert!(crate::recording::world_restore(&mut w, &image));
+    assert_eq!(body_get_safety_factor(&w, id), 0.1);
+}

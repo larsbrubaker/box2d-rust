@@ -163,6 +163,7 @@ fn collide_contact(
     // some physics engines, such as PhysX. However, this allows larger
     // relative motion and has fewer tuning parameters (just one).
     if recycle_distance > 0.0
+        && (body_sim_a.flags | body_sim_b.flags) & crate::body::body_flags::IS_FAST == 0
         && contact_sim.sim_flags & contact_flags::SIM_RELATIVE_TRANSFORM_VALID != 0
         && contact_sim.sim_flags & contact_flags::RECYCLE != 0
     {

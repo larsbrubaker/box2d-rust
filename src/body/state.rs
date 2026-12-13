@@ -315,6 +315,29 @@ pub fn body_get_sleep_threshold(world: &World, body_id: BodyId) -> f32 {
     world.bodies[body_index as usize].sleep_threshold
 }
 
+/// (b2Body_SetSafetyFactor)
+pub fn body_set_safety_factor(world: &mut World, body_id: BodyId, safety_factor: f32) {
+    if !safety_factor.is_finite() || safety_factor < 0.0 {
+        return;
+    }
+    crate::recording::record_op(world, |rec, _| {
+        crate::recording::write_body_f32(
+            rec,
+            crate::recording::OP_BODY_SET_SAFETY_FACTOR,
+            body_id,
+            safety_factor,
+        )
+    });
+    let body_index = get_body_full_id(world, body_id);
+    world.bodies[body_index as usize].safety_factor = safety_factor;
+}
+
+/// (b2Body_GetSafetyFactor)
+pub fn body_get_safety_factor(world: &World, body_id: BodyId) -> f32 {
+    let body_index = get_body_full_id(world, body_id);
+    world.bodies[body_index as usize].safety_factor
+}
+
 /// (b2Body_EnableSleep)
 pub fn body_enable_sleep(world: &mut World, body_id: BodyId, enable_sleep: bool) {
     crate::recording::record_op(world, |rec, _| {
@@ -392,6 +415,7 @@ pub fn body_disable(world: &mut World, body_id: BodyId) {
         debug_assert!(
             world.joints[joint_id as usize].set_index == body_set_index
                 || body_set_index == STATIC_SET
+                || world.joints[joint_id as usize].set_index == STATIC_SET
         );
 
         // Remove joint from island
@@ -496,7 +520,9 @@ pub fn body_enable(world: &mut World, body_id: BodyId) {
         }
 
         // Transfer joint first
-        let joint_set_id = if set_a == STATIC_SET && set_b == STATIC_SET {
+        let joint_set_id = if world.bodies[body_id_a as usize].type_ != BodyType::Dynamic
+            && world.bodies[body_id_b as usize].type_ != BodyType::Dynamic
+        {
             STATIC_SET
         } else if set_a == STATIC_SET {
             set_b

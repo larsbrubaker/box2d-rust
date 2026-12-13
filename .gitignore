@@ -4,3 +4,5 @@ demo/dist/
 demo/public/pkg/
 nul
 bun.lock
+/demo/native/target
+/demo/native/web/pkg

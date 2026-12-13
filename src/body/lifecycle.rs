@@ -23,6 +23,9 @@ pub fn create_body(world: &mut World, def: &crate::types::BodyDef) -> BodyId {
     debug_assert!(is_valid_float(def.angular_velocity));
     debug_assert!(is_valid_float(def.linear_damping) && def.linear_damping >= 0.0);
     debug_assert!(is_valid_float(def.angular_damping) && def.angular_damping >= 0.0);
+    if !is_valid_float(def.safety_factor) || def.safety_factor < 0.0 {
+        return BodyId::default();
+    }
     debug_assert!(is_valid_float(def.sleep_threshold) && def.sleep_threshold >= 0.0);
     debug_assert!(is_valid_float(def.gravity_scale));
 
@@ -168,6 +171,7 @@ pub fn create_body(world: &mut World, def: &crate::types::BodyDef) -> BodyId {
     body.mass = 0.0;
     body.inertia = 0.0;
     body.sleep_threshold = def.sleep_threshold;
+    body.safety_factor = def.safety_factor;
     body.sleep_time = 0.0;
     body.type_ = def.type_;
     body.flags = sim_flags;

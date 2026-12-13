@@ -1,0 +1,10 @@
+[
+["add_body",0,0,0,0],
+["attach_segment_filter",0,-20,0,20,0,1,4294967295],
+["add_body",0,2,0,2],
+["add_body",0,5,0,2],
+["add_body",0,8,0,2],
+["attach_box_filter",1,2,1,1,2,13],
+["attach_box_filter",2,2,1,1,4,11],
+["attach_box_filter",3,2,1,1,8,7]
+]

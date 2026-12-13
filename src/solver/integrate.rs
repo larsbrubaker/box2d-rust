@@ -217,7 +217,7 @@ pub(super) fn finalize_bodies(
             // Body is not sleepy
             world.bodies[body_id as usize].sleep_time = 0.0;
 
-            let safety_factor = 0.5;
+            let safety_factor = world.bodies[body_id as usize].safety_factor;
             let max_motion = max_float(max_delta_position, max_velocity * time_step);
             if body_type == BodyType::Dynamic
                 && enable_continuous

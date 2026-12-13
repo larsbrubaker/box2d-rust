@@ -1,0 +1,10 @@
+[
+["add_body",0,0,0,0],
+["attach_chain_ex",0,[40,-40,-40,-40,-40,40,40,40],true,0,0,false,0.6],
+["add_body",0,0,0,2],
+["set_gravity_scale",1,0],
+["set_linear_damping",1,0.5],
+["set_angular_damping",1,0.5],
+["set_bullet",1,true],
+["attach_circle_ex",1,0,0,1,1,0.6,0,0,false,false,true,false,0,0]
+]

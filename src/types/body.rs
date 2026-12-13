@@ -54,6 +54,8 @@ pub struct BodyDef {
     pub gravity_scale: f32,
     /// Sleep speed threshold, default is 0.05 meters per second.
     pub sleep_threshold: f32,
+    /// Fraction of the minimum extent that triggers continuous collision.
+    pub safety_factor: f32,
     /// Optional body name for debugging. Up to [`NAME_LENGTH`] characters.
     ///
     /// [`NAME_LENGTH`]: crate::constants::NAME_LENGTH
@@ -89,6 +91,7 @@ pub fn default_body_def() -> BodyDef {
         linear_damping: 0.0,
         angular_damping: 0.0,
         gravity_scale: 1.0,
+        safety_factor: 0.5,
         sleep_threshold: 0.05 * get_length_units_per_meter(),
         name: String::new(),
         user_data: 0,

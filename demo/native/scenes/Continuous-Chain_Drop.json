@@ -1,0 +1,8 @@
+[
+["add_body",0,-6,0,0],
+["attach_chain",0,[-10,-2,10,-2,10,1,-10,1],true],
+["add_body",0,9.9,1.5707963267948966,2],
+["set_linear_velocity",1,0,-42],
+["set_motion_locks",1,false,false,true],
+["attach_circle",1,0,0,0.5,1,0.6,0]
+]

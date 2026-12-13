@@ -1,0 +1,7 @@
+[
+["add_segment",-20,0,20,0],
+["add_body",0,3,0,2],
+["set_linear_velocity",1,5,0],
+["set_angular_velocity",1,-1.6666666666666667],
+["attach_box",1,0.1,3,0,0,0,1,0.6,0]
+]

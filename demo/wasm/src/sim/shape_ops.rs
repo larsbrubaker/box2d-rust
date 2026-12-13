@@ -209,7 +209,12 @@ impl SimWorld {
             .map(|p| Vec2 { x: p[0], y: p[1] })
             .collect();
         let hull = compute_hull(&verts);
-        let polygon = make_polygon(&hull, radius);
+        // Random gravel in Gear Lift can be nearly collinear at the current slop.
+        let polygon = if box2d_rust::hull::validate_hull(&hull) {
+            make_polygon(&hull, radius)
+        } else {
+            box2d_rust::geometry::make_box(0.05, 0.05)
+        };
         let body_id = self.body_id_at(index);
         let mut shape_def = default_shape_def();
         shape_def.density = density;

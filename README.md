@@ -1,7 +1,7 @@
 # box2d-rust
 
 A pure Rust port of [Box2D v3](https://github.com/erincatto/box2d), Erin Catto's 2D physics
-engine — exact behavioral match, including cross-platform deterministic math.
+engine, including cross-platform deterministic math.
 
 [![crates.io](https://img.shields.io/crates/v/box2d-rust.svg)](https://crates.io/crates/box2d-rust)
 [![docs.rs](https://docs.rs/box2d-rust/badge.svg)](https://docs.rs/box2d-rust)
@@ -14,19 +14,23 @@ engine — exact behavioral match, including cross-platform deterministic math.
 
 [![box2d-rust demo](readme_hero.jpg)](https://larsbrubaker.github.io/box2d-rust/)
 
-Live WebAssembly demos running the ported engine — all 13 upstream sample categories:
-bodies, shapes, stacking, joints, events, continuous collision, character movers, world
-queries and explosions, determinism (live snapshot/restore with bit-identical state
-hashes), overlap-recovery robustness, and benchmarks.
+Box2D Studio runs the same Rust application on the desktop and in WebAssembly.
+Browse 155 entries in 16 categories. Drag a dynamic shape to grab it, drag empty
+space to pan, scroll to zoom about the pointer, or Shift-click to push bodies.
+Space pauses, period steps, R restarts and F resets the camera. System follows
+your platform theme and the Light and Dark buttons override it.
 
-> Part of the [rust-apps](https://github.com/larsbrubaker/rust-apps) suite — a collection of
-> Rust graphics and geometry libraries by Lars Brubaker.
+## Port status
 
-## Status: Complete
+The reference submodule tracks [1b7aa84](https://github.com/erincatto/box2d/commit/1b7aa84014e40caeb90cd80523d08f1473a2ebbc).
+The Rust engine builds on the earlier 56edae7 port. It includes tunable CCD,
+fast-body contact recycling exclusion, the polygon separation early exit and
+a fix for re-enabling joints between non-dynamic bodies. Falling Hinges uses the
+single and double precision oracles from upstream 617d32a. Adding the CCD safety
+factor changes the snapshot and recording formats. Older images require the older build.
 
-Every portable module of the Box2D v3.1 C source is ported, together with the C test suite
-(132 tests, green in both precision modes). The pinned reference source lives in the
-`box2d-cpp-reference/` submodule.
+Full parity with 1b7aa84 remains in progress. See [Studio coverage](demo/native/README.md)
+for the remaining engine and sample differences.
 
 | Area | Ported | Tests |
 |---|---|---|
@@ -160,28 +164,19 @@ cargo test --features double-precision
 ./scripts/pre-commit-check.ps1   # or .sh
 ```
 
-### Demo site
+### Box2D Studio
 
-The demo site (`demo/`) mirrors the upstream `samples` app in the browser via WebAssembly.
+Clone agg-gui, agg-rust and tess2-rust from github.com/larsbrubaker into sibling
+directories alongside box2d-rust. Build with a recent stable Rust toolchain.
 
-The quickest way to see it — builds the wasm and serves the demo at
-`http://localhost:3000`, opening your browser:
-
-```
-run_demo.cmd      # Windows (double-click or run from a terminal)
-./run_demo.sh     # Linux / macOS
-```
-
-Or drive the steps yourself:
-
-```bash
-cd demo
-bun install
-bun run build:wasm   # wasm-pack build (once, and after Rust changes)
-bun run dev          # dev server at http://localhost:3000, rebuilds wasm on Rust edits
+```sh
+cargo run --release --manifest-path demo/native/Cargo.toml
+cargo test --manifest-path demo/native/Cargo.toml
+rustup target add wasm32-unknown-unknown
+./run_demo.sh   # Windows uses run_demo.cmd
 ```
 
-Deployed automatically to GitHub Pages on push to `main`.
+The web script needs wasm-pack and Python 3. GitHub Pages builds Studio on pushes to main.
 
 ## Acknowledgments
 

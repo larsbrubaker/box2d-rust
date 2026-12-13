@@ -102,7 +102,8 @@ pub fn sync_body_flags(world: &mut World, body_id: i32) {
     let (set_index, local_index) = (body.set_index, body.local_index);
 
     let set = &mut world.solver_sets[set_index as usize];
-    set.body_sims[local_index as usize].flags = flags;
+    let sim = &mut set.body_sims[local_index as usize];
+    sim.flags = flags | (sim.flags & (body_flags::IS_FAST | body_flags::HAD_TIME_OF_IMPACT));
 
     if set_index == AWAKE_SET {
         set.body_states[local_index as usize].flags = flags;

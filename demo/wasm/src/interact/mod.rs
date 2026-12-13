@@ -103,7 +103,9 @@ impl MouseGrab {
         let mut hit_body = BodyId::default();
         for shape_id in shape_ids {
             let body_id = shape_get_body(world, shape_id);
-            if body_get_type(world, body_id) == BodyType::Dynamic {
+            if body_get_type(world, body_id) == BodyType::Dynamic
+                && box2d_rust::shape::shape_test_point(world, shape_id, p)
+            {
                 hit_body = body_id;
                 break;
             }
@@ -131,7 +133,8 @@ impl MouseGrab {
 
         let mass_data = body_get_mass_data(world, hit_body);
         let g = m::length(world_get_gravity(world));
-        let mg = mass_data.mass * g;
+        // A grab still needs a force budget in zero gravity.
+        let mg = mass_data.mass * if g > 0.0 { g } else { 10.0 };
         joint_def.max_spring_force = self.force_scale * mg;
 
         if mass_data.mass > 0.0 {

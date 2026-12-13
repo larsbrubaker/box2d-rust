@@ -1,0 +1,6 @@
+[
+["add_body",0,0,0,0],
+["add_body",0,10,0,2],
+["attach_box",1,0.5,2,0,0,0,1,0.6,0],
+["add_prismatic_joint",0,1,0,9,1,1,true,-10,10,false,2,25,false,1,0.5,false]
+]

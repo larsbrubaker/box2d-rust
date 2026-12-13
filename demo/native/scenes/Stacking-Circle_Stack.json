@@ -1,0 +1,14 @@
+[
+["add_body",0,0,0,0],
+["attach_segment",0,-10,0,10,0],
+["set_gravity",0,-20],
+["set_contact_tuning",90,10,3],
+["add_body",0,0.75,0,2],
+["attach_circle_hit",1,0,0,0.5,1,0,0.8,1],
+["add_body",0,2,0,2],
+["attach_circle_hit",2,0,0,0.5,5,0,0.8,2],
+["add_body",0,3.25,0,2],
+["attach_circle_hit",3,0,0,0.5,9,0,0.8,3],
+["add_body",0,4.5,0,2],
+["attach_circle_hit",4,0,0,0.5,13,0,0.8,4]
+]

@@ -1,0 +1,6 @@
+[
+["add_body",0,0,0,0],
+["attach_box",0,20,1,0,-1,0,0,0.6,0],
+["create_human",0,5,1,0.03,1,0.5,1,false,0],
+["human_apply_random_angular_impulse",0,0.1]
+]

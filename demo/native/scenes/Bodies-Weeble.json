@@ -1,0 +1,7 @@
+[
+["enable_weeble_mix_callbacks",true],
+["add_segment",-20,0,20,0],
+["add_body",0,3,0.7853981633974483,2],
+["attach_capsule",1,0,-1,0,1,1,1,0.6,0],
+["set_mass_data",1,7.141592979431152,0,-1.5,26.114307165145874]
+]

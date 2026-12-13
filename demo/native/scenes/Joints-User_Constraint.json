@@ -1,0 +1,6 @@
+[
+["add_body_ex",0,0,0,2,1,true],
+["set_angular_damping",0,0.5],
+["set_linear_damping",0,0.2],
+["attach_box",0,1,0.5,0,0,0,20,0.6,0]
+]

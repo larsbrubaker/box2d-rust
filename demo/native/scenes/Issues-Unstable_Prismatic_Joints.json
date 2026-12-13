@@ -1,0 +1,13 @@
+[
+["add_segment",-100,0,100,0],
+["add_body",0,3,0,2],
+["attach_circle",1,0,0,0.5,1,0.6,0],
+["add_body",-3.5,3,0,2],
+["attach_circle",2,0,0,2,1,0.6,0],
+["add_prismatic_joint_local",1,2,0,0,0,0,1,0,false,0,0,false,0,0,true,10,2,false],
+["prismatic_set_target_translation",0,-3],
+["add_body",3.5,3,0,2],
+["attach_circle",3,0,0,2,1,0.6,0],
+["add_prismatic_joint_local",1,3,0,0,0,0,1,0,false,0,0,false,0,0,true,10,2,false],
+["prismatic_set_target_translation",1,3]
+]

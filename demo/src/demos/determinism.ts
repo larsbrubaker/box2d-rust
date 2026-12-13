@@ -40,8 +40,8 @@ const CAMERA = { cx: 0.0, cy: 7.5, zoom: 10.0 };
 const BODY_DYNAMIC = 2;
 const PI = Math.PI;
 /** CrossPlatformTest float pin (test_determinism.c / determinism_tests.rs). */
-const EXPECTED_SLEEP_STEP = 294;
-const EXPECTED_HASH = 0x006f0f5e;
+const EXPECTED_SLEEP_STEP = 274;
+const EXPECTED_HASH = 0xe86690f4;
 
 interface FallingHingeData {
   bodyIds: number[];

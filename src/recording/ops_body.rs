@@ -1,4 +1,4 @@
-// Body op family (0x10-0x3C): writers for the B2_REC hooks in the b2Body_*
+// Body op family (0x10-0x3D): writers for the B2_REC hooks in the b2Body_*
 // API and their replay dispatchers. Created ids reproduce exactly on replay
 // (the seed snapshot carries the id free lists), so the recorded id is
 // asserted, never remapped — recording it verifies deterministic replay,
@@ -42,6 +42,7 @@ pub const OP_BODY_SET_AWAKE: u8 = 0x32;
 pub const OP_BODY_WAKE_TOUCHING: u8 = 0x33;
 pub const OP_BODY_ENABLE_SLEEP: u8 = 0x34;
 pub const OP_BODY_SET_SLEEP_THRESHOLD: u8 = 0x35;
+pub const OP_BODY_SET_SAFETY_FACTOR: u8 = 0x3D;
 pub const OP_BODY_DISABLE: u8 = 0x36;
 pub const OP_BODY_ENABLE: u8 = 0x37;
 pub const OP_BODY_SET_MOTION_LOCKS: u8 = 0x38;
@@ -214,6 +215,7 @@ fn r_body_def(r: &mut SnapReader) -> BodyDef {
     def.angular_damping = r.r_f32();
     def.gravity_scale = r.r_f32();
     def.sleep_threshold = r.r_f32();
+    def.safety_factor = r.r_f32();
     def.name = r_string(r);
     def.user_data = r.r_u64();
     def.motion_locks = MotionLocks {
@@ -418,6 +420,10 @@ pub(crate) fn dispatch_body_op(
             body_set_sleep_threshold(world, body, threshold);
             Some(true)
         }
+        OP_BODY_SET_SAFETY_FACTOR => {
+            crate::body::body_set_safety_factor(world, r_body_id(r), r.r_f32());
+            Some(true)
+        }
         OP_BODY_DISABLE => {
             let body = r_body_id(r);
             body_disable(world, body);
@@ -518,6 +524,8 @@ mod tests {
                     bd.position = to_pos(Vec2 { x: 1.0, y: 7.0 });
                     bd.is_bullet = true;
                     bd.name = "replayed".to_string();
+                    bd.safety_factor = 0.12;
+                    crate::body::body_set_safety_factor(&mut world, a, 0.3);
                     let b = create_body(&mut world, &bd);
                     create_polygon_shape(&mut world, b, &sd, &make_square(0.2));
                     created.push(a);

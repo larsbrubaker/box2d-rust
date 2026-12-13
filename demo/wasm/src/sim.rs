@@ -660,3 +660,10 @@ impl SimWorld {
         box2d_rust::world::world_set_gravity(&mut self.world, m::Vec2 { x, y });
     }
 }
+
+impl SimWorld {
+    pub fn set_safety_factor(&mut self, index: usize, value: f32) {
+        let id = self.body_id_at(index);
+        box2d_rust::body::body_set_safety_factor(&mut self.world, id, value);
+    }
+}

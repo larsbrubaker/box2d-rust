@@ -1,0 +1,11 @@
+[
+["add_body",0,0,0,0],
+["attach_segment_mat",0,-10,-10,10,-10,0.6],
+["attach_segment_mat",0,10,-10,10,10,0.6],
+["attach_segment_mat",0,10,10,-10,10,0.6],
+["attach_segment_mat",0,-10,10,-10,-10,0.6],
+["add_body_ccd",0,0,0,2,0,true,true,true],
+["set_linear_velocity",1,10,20],
+["attach_circle_hit",1,0,0,0.5,1,0,1,0],
+["enable_body_hit_events",1,true]
+]

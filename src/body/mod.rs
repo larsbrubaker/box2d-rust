@@ -91,6 +91,8 @@ pub struct Body {
     pub inertia: f32,
 
     pub sleep_threshold: f32,
+    /// Fraction of the minimum extent that triggers continuous collision.
+    pub safety_factor: f32,
     pub sleep_time: f32,
 
     /// this is used to adjust the fellAsleep flag in the body move array
@@ -128,6 +130,7 @@ impl Default for Body {
             island_index: NULL_INDEX,
             mass: 0.0,
             inertia: 0.0,
+            safety_factor: 0.5,
             sleep_threshold: 0.0,
             sleep_time: 0.0,
             body_move_index: NULL_INDEX,

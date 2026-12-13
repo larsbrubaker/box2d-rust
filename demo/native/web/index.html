@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=960,initial-scale=1">
+<title>Box2D Studio</title>
+<link rel="icon" href="data:,">
+<style>
+html,body{margin:0;background:#f1f5fc;color:#192944;font:16px system-ui}
+@media(prefers-color-scheme:dark){html,body{background:#0b1321;color:#eef3fb}}
+canvas{display:block;width:max(960px,100vw);height:max(610px,100dvh);touch-action:none;outline:0}
+#status{position:absolute;inset:45% 0 auto;text-align:center}
+</style>
+<canvas id="studio" tabindex="0" aria-label="Box2D Studio interactive physics samples"></canvas>
+<div id="status">Loading Box2D Studio…</div>
+<script type="module">
+const message=document.querySelector("#status");
+try {
+  const {default:init}=await import("./pkg/box2d_native.js");
+  await init();
+  message.remove();
+} catch(error) {
+  message.textContent="Box2D Studio could not start. "+error;
+}
+</script>
+</html>

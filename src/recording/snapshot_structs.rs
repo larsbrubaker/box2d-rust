@@ -122,6 +122,7 @@ pub(crate) fn ser_body(buf: &mut Vec<u8>, b: &Body) {
     rec_w_f32(buf, b.mass);
     rec_w_f32(buf, b.inertia);
     rec_w_f32(buf, b.sleep_threshold);
+    rec_w_f32(buf, b.safety_factor);
     rec_w_f32(buf, b.sleep_time);
     rec_w_i32(buf, b.body_move_index);
     rec_w_i32(buf, b.id);
@@ -148,6 +149,7 @@ pub(crate) fn des_body(r: &mut SnapReader) -> Body {
     b.mass = r.r_f32();
     b.inertia = r.r_f32();
     b.sleep_threshold = r.r_f32();
+    b.safety_factor = r.r_f32();
     b.sleep_time = r.r_f32();
     b.body_move_index = r.r_i32();
     b.id = r.r_i32();

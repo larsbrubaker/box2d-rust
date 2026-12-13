@@ -1,0 +1,6 @@
+[
+["add_body",0,0,0,0],
+["add_body",0,10.25,0,2],
+["attach_capsule",1,0,-0.5,0,0.5,0.5,1,0.6,0],
+["add_wheel_joint",0,1,0,10,1,1,true,-3,3,true,2,5,true,1,0.7,false]
+]

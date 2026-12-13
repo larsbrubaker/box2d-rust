@@ -19,34 +19,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        with:
+          path: box2d-rust
+      - uses: actions/checkout@v4
+        with:
+          repository: larsbrubaker/agg-gui
+          path: agg-gui
+      - uses: actions/checkout@v4
+        with:
+          repository: larsbrubaker/agg-rust
+          path: agg-rust
+      - uses: actions/checkout@v4
+        with:
+          repository: larsbrubaker/tess2-rust
+          path: tess2-rust
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-
-      - name: Build WASM
-        run: wasm-pack build demo/wasm --target web --out-dir ../public/pkg --no-typescript
-
-      - name: Install Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install demo dependencies
-        run: cd demo && bun install
-
-      - name: Test demo (registry <-> scenes guard)
-        run: cd demo && bun test
-
-      - name: Build static site
-        run: cd demo && bun run build
+      - uses: taiki-e/install-action@wasm-pack
+      - name: Build Box2D Studio
+        working-directory: box2d-rust/demo/native
+        run: wasm-pack build --target web --out-dir web/pkg --no-typescript
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: demo/dist
+          path: box2d-rust/demo/native/web
 
   deploy:
     needs: build
