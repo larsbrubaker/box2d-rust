@@ -89,11 +89,25 @@ impl Studio {
             n => n,
         };
 
+        let mut tiny = (polys.len() > 25000
+            && scale < 6.
+            && c.has_image_blit()
+            && r.width > 0.
+            && r.height > 0.)
+            .then(|| tree_draw::PixelLayer::new(r));
         let mut data = &polys[..];
         while !data.is_empty() {
             let n = data[0] as usize * 2;
             let vertices = &data[1..1 + n];
-            c.set_fill_color(rgb(fill(data[n + 1])));
+            let color = fill(data[n + 1]);
+            if tiny
+                .as_mut()
+                .is_some_and(|layer| layer.mark(vertices, color, xy))
+            {
+                data = &data[n + 2..];
+                continue;
+            }
+            c.set_fill_color(rgb(color));
             c.set_stroke_color(rgb(p.edge));
             c.set_line_width(1.35);
             c.begin_path();
@@ -108,6 +122,9 @@ impl Studio {
             c.close_path();
             c.fill_and_stroke();
             data = &data[n + 2..];
+        }
+        if let Some(layer) = tiny {
+            layer.paint(c);
         }
         for v in circles.as_chunks::<5>().0 {
             let a = xy(v[0], v[1]);

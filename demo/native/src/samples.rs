@@ -138,26 +138,12 @@ impl Sample {
                 a.controls = Some(Box::new(fluids::Tank::new(s, bench)));
             }
             ("Shapes", _) => a.controls = shapes::panel(name, s),
-            ("Benchmark", "Many Tumblers") => {
-                a.home = [-4., -4., 11.];
-                for x in [-8., 0.] {
-                    for y in [-8., 0.] {
-                        for k in 0..36 {
-                            s.add_circle(
-                                x + (k % 6) as f32 * 0.32 - 0.8,
-                                y + (k / 6) as f32 * 0.32,
-                                0.15,
-                                1.,
-                            );
-                        }
-                    }
+            ("Benchmark", name) => {
+                if name == "Queries" {
+                    let extent = if cfg!(debug_assertions) { 100. } else { 500. };
+                    a.home = [extent * 0.5, extent * 0.5, extent * 0.55];
                 }
-            }
-            ("Benchmark", "Capacity") => {
-                a.home = [0., 25., 32.];
-                for i in 0..600 {
-                    s.add_box((i % 30) as f32 - 15., (i / 30) as f32 + 10., 0.49, 0.49, 1.);
-                }
+                a.controls = benchmark::panel(name, s);
             }
             ("Character", "Geometric Mover") => {
                 a.geometric = Some(character::Geometric::new());
@@ -185,16 +171,6 @@ impl Sample {
                     s,
                     name == "Overlap World",
                 ));
-            }
-            ("Benchmark", "Queries") => {
-                a.home = [0., 5., 10.];
-                s.set_gravity(0., 0.);
-                let n = 500;
-                for j in 0..n {
-                    let angle = j as f32 * 2.4;
-                    let d = 3. + (j % 6) as f32;
-                    s.add_box_rotated(d * angle.cos(), 5. + d * angle.sin(), 0.6, 0.4, 1., angle);
-                }
             }
             ("Continuous", "Safety Factor" | "Bounce House" | "Skinny Box" | "Chain Drop") => {
                 if name == "Safety Factor" {
@@ -364,7 +340,7 @@ impl Sample {
             return;
         }
         let axis = keys[1] as i32 - keys[0] as i32;
-        let time = frame as f32 * DT;
+
         if let Some(player) = &mut self.replay {
             player.step_frame();
             return;
@@ -409,9 +385,6 @@ impl Sample {
             );
         }
 
-        if (self.group, self.name) == ("Benchmark", "Shape Distance") {
-            s.set_transform(1, 1.3 * time.cos(), 1.3 * time.sin(), time);
-        }
         if keys[3] {
             match self.name {
                 "Locked Joints" => s.apply_linear_impulse_to_center(1, 100., 0., true),
@@ -515,21 +488,6 @@ impl Sample {
             ("Collision", "Dynamic Tree") => {
                 let t = self.tree.as_mut().unwrap();
                 self.info = t.tick();
-            }
-            ("Benchmark", "Queries" | "Cast") => {
-                self.lines.clear();
-                self.points.clear();
-                let n = if self.group == "Benchmark" { 128 } else { 1 };
-                let [x, y, r] = self.home.map(|x| x as f32);
-                for i in 0..n {
-                    let t = time + i as f32 * std::f32::consts::TAU / n as f32;
-                    let (dx, dy) = (r * t.cos(), r * t.sin());
-                    let q = s.cast_ray_closest(x, y, dx, dy);
-                    self.lines.push([x, y, x + q[5] * dx, y + q[5] * dy]);
-                    if q[0] > 0. {
-                        self.points.push([q[1], q[2]]);
-                    }
-                }
             }
             ("Determinism", _) => self
                 .hinges

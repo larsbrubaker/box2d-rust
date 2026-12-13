@@ -23,26 +23,11 @@ pub(super) fn draw_tree(
     // bounds into a single viewport-sized transparent texture.
     let raster = tiny && c.has_image_blit() && r.width > 0. && r.height > 0.;
     if raster {
-        let w = r.width.ceil() as usize;
-        let h = r.height.ceil() as usize;
-        let mut pixels = vec![0u8; w * h * 4];
+        let mut layer = PixelLayer::new(r);
         let mut mark = |[x, y, u, v]: [f32; 4], color: u32| {
             let [x, y] = xy(x, y);
             let [u, v] = xy(u, v);
-            if u < r.x || v < r.y || x >= r.x + r.width || y >= r.y + r.height {
-                return;
-            }
-            let left = (x - r.x) as usize;
-            let top = (r.y + r.height - v) as usize;
-            let right = ((u - r.x) as usize).max(left + 1).min(w);
-            let bottom = ((r.y + r.height - y) as usize).max(top + 1).min(h);
-            let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
-            for row in top..bottom {
-                for col in left..right {
-                    let i = 4 * (row * w + col);
-                    pixels[i..i + 4].copy_from_slice(&rgba);
-                }
-            }
+            layer.bounds(x, y, u, v, color);
         };
         for &b in boxes {
             mark(b, p.edge);
@@ -50,7 +35,7 @@ pub(super) fn draw_tree(
         for &i in &t.hits {
             mark(boxes[i as usize], 0xe13964);
         }
-        c.draw_image_rgba(&pixels, w as u32, h as u32, r.x, r.y, r.width, r.height);
+        layer.paint(c);
     } else {
         for chunk in boxes.chunks(4096) {
             c.begin_path();
@@ -90,5 +75,75 @@ pub(super) fn draw_tree(
             dot(c, a, 3., 0x22a866);
             dot(c, b, 3., 0xe13964);
         }
+    }
+}
+
+/// Batch subpixel grid shapes into one transparent layer. Keep larger
+/// polygons on the vector path so their silhouettes remain accurate.
+pub(super) struct PixelLayer {
+    rect: Rect,
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+impl PixelLayer {
+    pub fn new(r: Rect) -> Self {
+        let width = r.width.ceil() as usize;
+        let height = r.height.ceil() as usize;
+        Self {
+            rect: r,
+            width,
+            height,
+            pixels: vec![0; 4 * width * height],
+        }
+    }
+    pub fn mark(&mut self, points: &[f32], color: u32, xy: impl Fn(f32, f32) -> [f64; 2]) -> bool {
+        let mut x = f64::INFINITY;
+        let mut y = x;
+        let mut u = -x;
+        let mut v = -x;
+        for &[a, b] in points.as_chunks::<2>().0 {
+            let [i, j] = xy(a, b);
+            x = x.min(i);
+            y = y.min(j);
+            u = u.max(i);
+            v = v.max(j);
+        }
+        if u - x > 3. || v - y > 3. {
+            return false;
+        }
+        self.bounds(x, y, u, v, color);
+        true
+    }
+    fn bounds(&mut self, x: f64, y: f64, u: f64, v: f64, color: u32) {
+        let r = self.rect;
+        if u < r.x || v < r.y || x >= r.x + r.width || y >= r.y + r.height {
+            return;
+        }
+        let left = (x - r.x) as usize;
+        let top = (r.y + r.height - v) as usize;
+        let right = ((u - r.x) as usize).max(left + 1).min(self.width);
+        let bottom = ((r.y + r.height - y) as usize)
+            .max(top + 1)
+            .min(self.height);
+        let rgba = [(color >> 16) as u8, (color >> 8) as u8, color as u8, 255];
+        for row in top..bottom {
+            for col in left..right {
+                let i = (row * self.width + col) * 4;
+                self.pixels[i..i + 4].copy_from_slice(&rgba);
+            }
+        }
+    }
+    pub fn paint(self, c: &mut dyn DrawCtx) {
+        let r = self.rect;
+        c.draw_image_rgba(
+            &self.pixels,
+            self.width as u32,
+            self.height as u32,
+            r.x,
+            r.y,
+            r.width,
+            r.height,
+        );
     }
 }

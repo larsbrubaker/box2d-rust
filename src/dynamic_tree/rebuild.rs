@@ -251,48 +251,37 @@ impl DynamicTree {
 
         let mut leaf_count = 0usize;
         let mut stack = [0i32; TREE_STACK_SIZE];
-        let mut stack_count = 0usize;
-
-        let mut node_index = self.root;
-
-        // Gather all proxy nodes that have grown and all internal nodes that
-        // haven't grown. Both are considered leaves in the tree rebuild.
-        // Free all internal nodes that have grown.
-        loop {
-            let node = self.nodes[node_index as usize];
-            if node.height == 0 || (node.flags & ENLARGED_NODE == 0 && !full_build) {
-                self.leaf_indices[leaf_count] = node_index;
-                self.leaf_centers[leaf_count] = aabb_center(node.aabb);
-                leaf_count += 1;
-
-                self.nodes[node_index as usize].flags &= !ENLARGED_NODE;
-                // Detach
-                self.nodes[node_index as usize].parent = NULL_INDEX;
+        let mut stack_count = 1;
+        stack[0] = self.root;
+        // Match the upstream pair stack: emit terminal children in sibling
+        // order, then visit pending branches from right to left. The initial
+        // order matters to mid-point partitioning when centers coincide.
+        while stack_count > 0 {
+            stack_count -= 1;
+            let id = stack[stack_count];
+            let parent = self.nodes[id as usize];
+            let pair = if parent.is_leaf() || (!full_build && parent.flags & ENLARGED_NODE == 0) {
+                [id, NULL_INDEX]
             } else {
-                let doomed_node_index = node_index;
-
-                // Handle children
-                node_index = node.child1;
-
-                if stack_count < TREE_STACK_SIZE {
-                    stack[stack_count] = node.child2;
+                self.free_node(id);
+                [parent.child1, parent.child2]
+            };
+            for child in pair {
+                if child == NULL_INDEX {
+                    continue;
+                }
+                let node = &mut self.nodes[child as usize];
+                if !node.is_leaf() && (full_build || node.flags & ENLARGED_NODE != 0) {
+                    stack[stack_count] = child;
                     stack_count += 1;
                 } else {
-                    debug_assert!(stack_count < TREE_STACK_SIZE);
+                    self.leaf_indices[leaf_count] = child;
+                    self.leaf_centers[leaf_count] = aabb_center(node.aabb);
+                    leaf_count += 1;
+                    node.flags &= !ENLARGED_NODE;
+                    node.parent = NULL_INDEX;
                 }
-
-                // Remove doomed node
-                self.free_node(doomed_node_index);
-
-                continue;
             }
-
-            if stack_count == 0 {
-                break;
-            }
-
-            stack_count -= 1;
-            node_index = stack[stack_count];
         }
 
         debug_assert!(leaf_count <= proxy_count as usize);

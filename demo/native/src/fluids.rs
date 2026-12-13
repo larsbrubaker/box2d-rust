@@ -44,6 +44,7 @@ impl Tank {
             count: 0,
         };
         if bench {
+            s.set_sleeping(false);
             a.grid(s);
         } else {
             a.drop_batch(s);

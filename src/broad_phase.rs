@@ -114,6 +114,9 @@ impl BroadPhase {
             self.trees[proxy_type_ as usize].create_proxy(aabb, category_bits, shape_index as u64);
         let proxy_key_ = proxy_key(proxy_id_, proxy_type_);
         if proxy_type_ != BodyType::Static || force_pair_creation {
+            if proxy_type_ != BodyType::Static {
+                self.trees[proxy_type_ as usize].mark_proxy_moved(proxy_id_, aabb);
+            }
             self.buffer_move(proxy_key_);
         }
         proxy_key_
@@ -152,6 +155,9 @@ impl BroadPhase {
         let proxy_id_ = proxy_id(proxy_key);
 
         self.trees[proxy_type_ as usize].move_proxy(proxy_id_, aabb);
+        if proxy_type_ != BodyType::Static {
+            self.trees[proxy_type_ as usize].mark_proxy_moved(proxy_id_, aabb);
+        }
         self.buffer_move(proxy_key);
     }
 

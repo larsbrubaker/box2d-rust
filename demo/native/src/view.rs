@@ -230,6 +230,26 @@ impl Studio {
                 &format!("{:.0} FPS", self.fps),
             );
         }
+        if self.sample.group == "Benchmark" {
+            let extra = self
+                .sample
+                .controls
+                .as_ref()
+                .map_or(0, |cn| cn.details().len());
+            let width = ((self.sample.info.len() + 26)
+                .max(extra)
+                .max(self.name().len() * 2) as f64
+                * 7.
+                + 18.)
+                .clamp(168., (w - 506.).max(168.));
+            let height = if extra > 0 { 88. } else { 62. };
+            panel(
+                c,
+                Rect::new(244., h - 70. - height, width, height),
+                6.,
+                p.panel,
+            );
+        }
         if self.sample.tree.is_some() {
             panel(c, Rect::new(244., h - 132., 180., 62.), 6., p.panel);
         }

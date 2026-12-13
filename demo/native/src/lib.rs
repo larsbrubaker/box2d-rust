@@ -1,4 +1,5 @@
 mod actions;
+mod benchmark;
 mod bodies;
 mod catalog;
 mod character;
@@ -298,7 +299,7 @@ impl Studio {
         if !self.paused {
             self.time += dt.min(0.067) * SPEED[self.speed];
             let step = self.step_duration();
-            if self.sample.tree.is_some() {
+            if self.sample.tree.is_some() || self.sample.group == "Benchmark" {
                 self.time = self.time.min(step * SPEED[self.speed].max(1.));
             }
             while self.time >= step && !self.paused {
