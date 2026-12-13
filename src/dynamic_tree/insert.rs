@@ -161,270 +161,59 @@ fn find_best_sibling(tree: &DynamicTree, box_d: Aabb) -> i32 {
     best_sibling
 }
 
-/// (enum b2RotateType)
-enum RotateType {
-    None,
-    Bf,
-    Bg,
-    Cd,
-    Ce,
-}
-
 impl DynamicTree {
-    /// Perform a left or right rotation if node A is imbalanced.
-    /// (static b2RotateNodes)
-    fn rotate_nodes(&mut self, i_a: i32) {
-        debug_assert!(i_a != NULL_INDEX);
-
+    fn refit_branch(&mut self, id: i32) {
         let nodes = &mut self.nodes;
-
-        if nodes[i_a as usize].height < 2 {
-            return;
+        let i = id as usize;
+        let l = nodes[i].child1 as usize;
+        let r = nodes[i].child2 as usize;
+        nodes[i].aabb = aabb_union(nodes[l].aabb, nodes[r].aabb);
+        nodes[i].height = 1 + nodes[l].height.max(nodes[r].height);
+        nodes[i].category_bits = nodes[l].category_bits | nodes[r].category_bits;
+        nodes[i].flags =
+            (nodes[i].flags & !ENLARGED_NODE) | ((nodes[l].flags | nodes[r].flags) & ENLARGED_NODE);
+    }
+    // Evaluate BF, BG, CD and CE in upstream order. Compare perimeter
+    // deltas directly to preserve ties. Keep proxy IDs stable by swapping links.
+    fn rotate_nodes(&mut self, root: i32) {
+        let nodes = &self.nodes;
+        let a = &nodes[root as usize];
+        let (b, c) = (a.child1, a.child2);
+        let mut best = None;
+        let mut cost = 0.;
+        for (down, branch) in [(b, c), (c, b)] {
+            let p = &nodes[branch as usize];
+            if p.is_leaf() {
+                continue;
+            }
+            let area = perimeter(p.aabb);
+            for (up, other) in [(p.child1, p.child2), (p.child2, p.child1)] {
+                let delta = perimeter(aabb_union(
+                    nodes[down as usize].aabb,
+                    nodes[other as usize].aabb,
+                )) - area;
+                if delta < cost {
+                    cost = delta;
+                    best = Some((down, branch, up));
+                }
+            }
         }
-
-        let i_b = nodes[i_a as usize].child1;
-        let i_c = nodes[i_a as usize].child2;
-        debug_assert!(0 <= i_b && (i_b as usize) < nodes.len());
-        debug_assert!(0 <= i_c && (i_c as usize) < nodes.len());
-
-        let (ia, ib, ic) = (i_a as usize, i_b as usize, i_c as usize);
-
-        if nodes[ib].height == 0 {
-            // B is a leaf and C is internal
-            debug_assert!(nodes[ic].height > 0);
-
-            let i_f = nodes[ic].child1;
-            let i_g = nodes[ic].child2;
-            let (if_, ig) = (i_f as usize, i_g as usize);
-            debug_assert!(0 <= i_f && (i_f as usize) < nodes.len());
-            debug_assert!(0 <= i_g && (i_g as usize) < nodes.len());
-
-            // Base cost
-            let cost_base = perimeter(nodes[ic].aabb);
-
-            // Cost of swapping B and F
-            let aabb_bg = aabb_union(nodes[ib].aabb, nodes[ig].aabb);
-            let cost_bf = perimeter(aabb_bg);
-
-            // Cost of swapping B and G
-            let aabb_bf = aabb_union(nodes[ib].aabb, nodes[if_].aabb);
-            let cost_bg = perimeter(aabb_bf);
-
-            if cost_base < cost_bf && cost_base < cost_bg {
-                // Rotation does not improve cost
-                return;
-            }
-
-            if cost_bf < cost_bg {
-                // Swap B and F
-                nodes[ia].child1 = i_f;
-                nodes[ic].child1 = i_b;
-
-                nodes[ib].parent = i_c;
-                nodes[if_].parent = i_a;
-
-                nodes[ic].aabb = aabb_bg;
-
-                nodes[ic].height = 1 + max_u16(nodes[ib].height, nodes[ig].height);
-                nodes[ia].height = 1 + max_u16(nodes[ic].height, nodes[if_].height);
-                nodes[ic].category_bits = nodes[ib].category_bits | nodes[ig].category_bits;
-                nodes[ia].category_bits = nodes[ic].category_bits | nodes[if_].category_bits;
-                nodes[ic].flags |= (nodes[ib].flags | nodes[ig].flags) & ENLARGED_NODE;
-                nodes[ia].flags |= (nodes[ic].flags | nodes[if_].flags) & ENLARGED_NODE;
+        if let Some((down, branch, up)) = best {
+            let a = &mut self.nodes[root as usize];
+            if down == a.child1 {
+                a.child1 = up;
             } else {
-                // Swap B and G
-                nodes[ia].child1 = i_g;
-                nodes[ic].child2 = i_b;
-
-                nodes[ib].parent = i_c;
-                nodes[ig].parent = i_a;
-
-                nodes[ic].aabb = aabb_bf;
-
-                nodes[ic].height = 1 + max_u16(nodes[ib].height, nodes[if_].height);
-                nodes[ia].height = 1 + max_u16(nodes[ic].height, nodes[ig].height);
-                nodes[ic].category_bits = nodes[ib].category_bits | nodes[if_].category_bits;
-                nodes[ia].category_bits = nodes[ic].category_bits | nodes[ig].category_bits;
-                nodes[ic].flags |= (nodes[ib].flags | nodes[if_].flags) & ENLARGED_NODE;
-                nodes[ia].flags |= (nodes[ic].flags | nodes[ig].flags) & ENLARGED_NODE;
+                a.child2 = up;
             }
-        } else if nodes[ic].height == 0 {
-            // C is a leaf and B is internal
-            debug_assert!(nodes[ib].height > 0);
-
-            let i_d = nodes[ib].child1;
-            let i_e = nodes[ib].child2;
-            let (id, ie) = (i_d as usize, i_e as usize);
-            debug_assert!(0 <= i_d && (i_d as usize) < nodes.len());
-            debug_assert!(0 <= i_e && (i_e as usize) < nodes.len());
-
-            // Base cost
-            let cost_base = perimeter(nodes[ib].aabb);
-
-            // Cost of swapping C and D
-            let aabb_ce = aabb_union(nodes[ic].aabb, nodes[ie].aabb);
-            let cost_cd = perimeter(aabb_ce);
-
-            // Cost of swapping C and E
-            let aabb_cd = aabb_union(nodes[ic].aabb, nodes[id].aabb);
-            let cost_ce = perimeter(aabb_cd);
-
-            if cost_base < cost_cd && cost_base < cost_ce {
-                // Rotation does not improve cost
-                return;
-            }
-
-            if cost_cd < cost_ce {
-                // Swap C and D
-                nodes[ia].child2 = i_d;
-                nodes[ib].child1 = i_c;
-
-                nodes[ic].parent = i_b;
-                nodes[id].parent = i_a;
-
-                nodes[ib].aabb = aabb_ce;
-
-                nodes[ib].height = 1 + max_u16(nodes[ic].height, nodes[ie].height);
-                nodes[ia].height = 1 + max_u16(nodes[ib].height, nodes[id].height);
-                nodes[ib].category_bits = nodes[ic].category_bits | nodes[ie].category_bits;
-                nodes[ia].category_bits = nodes[ib].category_bits | nodes[id].category_bits;
-                nodes[ib].flags |= (nodes[ic].flags | nodes[ie].flags) & ENLARGED_NODE;
-                nodes[ia].flags |= (nodes[ib].flags | nodes[id].flags) & ENLARGED_NODE;
+            let p = &mut self.nodes[branch as usize];
+            if up == p.child1 {
+                p.child1 = down;
             } else {
-                // Swap C and E
-                nodes[ia].child2 = i_e;
-                nodes[ib].child2 = i_c;
-
-                nodes[ic].parent = i_b;
-                nodes[ie].parent = i_a;
-
-                nodes[ib].aabb = aabb_cd;
-                nodes[ib].height = 1 + max_u16(nodes[ic].height, nodes[id].height);
-                nodes[ia].height = 1 + max_u16(nodes[ib].height, nodes[ie].height);
-                nodes[ib].category_bits = nodes[ic].category_bits | nodes[id].category_bits;
-                nodes[ia].category_bits = nodes[ib].category_bits | nodes[ie].category_bits;
-                nodes[ib].flags |= (nodes[ic].flags | nodes[id].flags) & ENLARGED_NODE;
-                nodes[ia].flags |= (nodes[ib].flags | nodes[ie].flags) & ENLARGED_NODE;
+                p.child2 = down;
             }
-        } else {
-            let i_d = nodes[ib].child1;
-            let i_e = nodes[ib].child2;
-            let i_f = nodes[ic].child1;
-            let i_g = nodes[ic].child2;
-
-            let (id, ie, if_, ig) = (i_d as usize, i_e as usize, i_f as usize, i_g as usize);
-
-            debug_assert!(0 <= i_d && (i_d as usize) < nodes.len());
-            debug_assert!(0 <= i_e && (i_e as usize) < nodes.len());
-            debug_assert!(0 <= i_f && (i_f as usize) < nodes.len());
-            debug_assert!(0 <= i_g && (i_g as usize) < nodes.len());
-
-            // Base cost
-            let area_b = perimeter(nodes[ib].aabb);
-            let area_c = perimeter(nodes[ic].aabb);
-            let cost_base = area_b + area_c;
-            let mut best_rotation = RotateType::None;
-            let mut best_cost = cost_base;
-
-            // Cost of swapping B and F
-            let aabb_bg = aabb_union(nodes[ib].aabb, nodes[ig].aabb);
-            let cost_bf = area_b + perimeter(aabb_bg);
-            if cost_bf < best_cost {
-                best_rotation = RotateType::Bf;
-                best_cost = cost_bf;
-            }
-
-            // Cost of swapping B and G
-            let aabb_bf = aabb_union(nodes[ib].aabb, nodes[if_].aabb);
-            let cost_bg = area_b + perimeter(aabb_bf);
-            if cost_bg < best_cost {
-                best_rotation = RotateType::Bg;
-                best_cost = cost_bg;
-            }
-
-            // Cost of swapping C and D
-            let aabb_ce = aabb_union(nodes[ic].aabb, nodes[ie].aabb);
-            let cost_cd = area_c + perimeter(aabb_ce);
-            if cost_cd < best_cost {
-                best_rotation = RotateType::Cd;
-                best_cost = cost_cd;
-            }
-
-            // Cost of swapping C and E
-            let aabb_cd = aabb_union(nodes[ic].aabb, nodes[id].aabb);
-            let cost_ce = area_c + perimeter(aabb_cd);
-            if cost_ce < best_cost {
-                best_rotation = RotateType::Ce;
-                // best_cost = cost_ce;
-            }
-
-            match best_rotation {
-                RotateType::None => {}
-
-                RotateType::Bf => {
-                    nodes[ia].child1 = i_f;
-                    nodes[ic].child1 = i_b;
-
-                    nodes[ib].parent = i_c;
-                    nodes[if_].parent = i_a;
-
-                    nodes[ic].aabb = aabb_bg;
-                    nodes[ic].height = 1 + max_u16(nodes[ib].height, nodes[ig].height);
-                    nodes[ia].height = 1 + max_u16(nodes[ic].height, nodes[if_].height);
-                    nodes[ic].category_bits = nodes[ib].category_bits | nodes[ig].category_bits;
-                    nodes[ia].category_bits = nodes[ic].category_bits | nodes[if_].category_bits;
-                    nodes[ic].flags |= (nodes[ib].flags | nodes[ig].flags) & ENLARGED_NODE;
-                    nodes[ia].flags |= (nodes[ic].flags | nodes[if_].flags) & ENLARGED_NODE;
-                }
-
-                RotateType::Bg => {
-                    nodes[ia].child1 = i_g;
-                    nodes[ic].child2 = i_b;
-
-                    nodes[ib].parent = i_c;
-                    nodes[ig].parent = i_a;
-
-                    nodes[ic].aabb = aabb_bf;
-                    nodes[ic].height = 1 + max_u16(nodes[ib].height, nodes[if_].height);
-                    nodes[ia].height = 1 + max_u16(nodes[ic].height, nodes[ig].height);
-                    nodes[ic].category_bits = nodes[ib].category_bits | nodes[if_].category_bits;
-                    nodes[ia].category_bits = nodes[ic].category_bits | nodes[ig].category_bits;
-                    nodes[ic].flags |= (nodes[ib].flags | nodes[if_].flags) & ENLARGED_NODE;
-                    nodes[ia].flags |= (nodes[ic].flags | nodes[ig].flags) & ENLARGED_NODE;
-                }
-
-                RotateType::Cd => {
-                    nodes[ia].child2 = i_d;
-                    nodes[ib].child1 = i_c;
-
-                    nodes[ic].parent = i_b;
-                    nodes[id].parent = i_a;
-
-                    nodes[ib].aabb = aabb_ce;
-                    nodes[ib].height = 1 + max_u16(nodes[ic].height, nodes[ie].height);
-                    nodes[ia].height = 1 + max_u16(nodes[ib].height, nodes[id].height);
-                    nodes[ib].category_bits = nodes[ic].category_bits | nodes[ie].category_bits;
-                    nodes[ia].category_bits = nodes[ib].category_bits | nodes[id].category_bits;
-                    nodes[ib].flags |= (nodes[ic].flags | nodes[ie].flags) & ENLARGED_NODE;
-                    nodes[ia].flags |= (nodes[ib].flags | nodes[id].flags) & ENLARGED_NODE;
-                }
-
-                RotateType::Ce => {
-                    nodes[ia].child2 = i_e;
-                    nodes[ib].child2 = i_c;
-
-                    nodes[ic].parent = i_b;
-                    nodes[ie].parent = i_a;
-
-                    nodes[ib].aabb = aabb_cd;
-                    nodes[ib].height = 1 + max_u16(nodes[ic].height, nodes[id].height);
-                    nodes[ia].height = 1 + max_u16(nodes[ib].height, nodes[ie].height);
-                    nodes[ib].category_bits = nodes[ic].category_bits | nodes[id].category_bits;
-                    nodes[ia].category_bits = nodes[ib].category_bits | nodes[ie].category_bits;
-                    nodes[ib].flags |= (nodes[ic].flags | nodes[id].flags) & ENLARGED_NODE;
-                    nodes[ia].flags |= (nodes[ib].flags | nodes[ie].flags) & ENLARGED_NODE;
-                }
-            }
+            self.nodes[up as usize].parent = root;
+            self.nodes[down as usize].parent = branch;
+            self.refit_branch(branch);
         }
     }
 
@@ -474,25 +263,10 @@ impl DynamicTree {
         // Stage 3: walk back up the tree fixing heights and AABBs
         let mut index = self.nodes[leaf as usize].parent;
         while index != NULL_INDEX {
-            let child1 = self.nodes[index as usize].child1;
-            let child2 = self.nodes[index as usize].child2;
-
-            debug_assert!(child1 != NULL_INDEX);
-            debug_assert!(child2 != NULL_INDEX);
-
-            let (c1, c2) = (child1 as usize, child2 as usize);
-            self.nodes[index as usize].aabb = aabb_union(self.nodes[c1].aabb, self.nodes[c2].aabb);
-            self.nodes[index as usize].category_bits =
-                self.nodes[c1].category_bits | self.nodes[c2].category_bits;
-            self.nodes[index as usize].height =
-                1 + max_u16(self.nodes[c1].height, self.nodes[c2].height);
-            self.nodes[index as usize].flags |=
-                (self.nodes[c1].flags | self.nodes[c2].flags) & ENLARGED_NODE;
-
             if should_rotate {
                 self.rotate_nodes(index);
             }
-
+            self.refit_branch(index);
             index = self.nodes[index as usize].parent;
         }
     }

@@ -23,6 +23,8 @@ mod shape_ops;
 mod shapes;
 #[cfg(test)]
 mod tests;
+mod tiles;
+mod wave;
 mod world_ops;
 
 use box2d_rust::collision::Capsule;

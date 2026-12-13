@@ -1,6 +1,28 @@
 use super::*;
 use crate::tree::TreePanel;
 pub trait Controls {
+    fn skip(&mut self) -> bool {
+        false
+    }
+    fn details(&self) -> &str {
+        ""
+    }
+    fn overlay(&self, _lines: &mut Vec<[f32; 4]>) {}
+    fn input(&mut self, _key: &Key) -> bool {
+        false
+    }
+    fn run_state(&self) -> Option<(u64, bool)> {
+        None
+    }
+    fn before_step(
+        &mut self,
+        _s: &mut SimWorld,
+        _keys: [bool; 4],
+        _frame: u64,
+        _lines: &mut Vec<[f32; 4]>,
+    ) {
+    }
+    fn camera(&self, _s: &SimWorld, _camera: &mut [f64; 3]) {}
     fn controls(&self, s: &SimWorld) -> Vec<(String, bool)>;
     fn adjust(&mut self, s: &mut SimWorld, i: usize, t: f32) -> bool;
     fn after_step(
@@ -199,34 +221,25 @@ impl Sample {
                     s.add_box_rotated(d * angle.cos(), 5. + d * angle.sin(), 0.6, 0.4, 1., angle);
                 }
             }
-            ("Continuous", "Safety Factor") => {
-                a.home = [0., 3., 6.];
-                floor(s);
-                let id = s.add_box(0., 0.8, 0.5, 0.5, 1.);
-                s.set_safety_factor(id, 0.1);
+            ("Continuous", "Safety Factor" | "Bounce House" | "Skinny Box" | "Chain Drop") => {
+                if name == "Safety Factor" {
+                    a.home = [0., 3., 6.];
+                }
+                a.controls = Some(Box::new(continuous::DropTest::new(s, name)));
             }
-            ("Continuous", "Wave Drop" | "Rough Wave Drop" | "Polygon Chains") => {
-                let mut v = vec![];
-                for j in (0..=64).rev() {
-                    let x = j as f32 * 0.5 - 16.;
-                    let y = x.sin()
-                        + if name == "Rough Wave Drop" {
-                            (j % 2) as f32 * 0.24
-                        } else {
-                            0.
-                        };
-                    v.extend([x, y]);
-                }
-                s.add_chain(&v, false);
-                for j in 0..15 {
-                    let x = j as f32 * 1.45 - 10.;
-                    let id = if name == "Polygon Chains" {
-                        s.add_box_rotated(x, 10., 0.65, 0.3, 1., x)
-                    } else {
-                        s.add_circle(x, 10., 0.4, 1.)
-                    };
-                    s.set_linear_velocity(id, 0., -45.);
-                }
+            ("Continuous", "Drop") => a.controls = Some(Box::new(continuous::DropScenes::new(s))),
+            ("Continuous", "Bounce Humans") => {
+                a.controls = Some(Box::new(continuous::BounceHumans::default()))
+            }
+            ("Continuous", "Ghost Bumps") => a.controls = Some(Box::new(continuous::Bumps::new(s))),
+            ("Continuous", "Wave Drop" | "Rough Wave Drop") => {
+                let rough = name == "Rough Wave Drop";
+                a.home = [0., 5., if rough { 12. } else { 22. }];
+                a.controls = Some(Box::new(wave::Wave::new(s, rough)));
+            }
+            ("Continuous", "Polygon Chains") => {
+                a.home = [0., 10., 20.];
+                a.controls = Some(Box::new(polygon_chains::Comparison::new(s)));
             }
             ("Geometry", "Chain Builder") => {
                 a.home = [0., 0., 0.5];
@@ -238,6 +251,14 @@ impl Sample {
             }
             ("Robustness", "Cart" | "Overlap Recovery" | "Multiple Prismatic") => {
                 a.controls = Some(Box::new(robustness::Tuning::new(s, name)))
+            }
+            ("World", "Far Gate") => {
+                a.controls = Some(Box::new(world_samples::Gate::new()));
+                a.info = "Single precision   1000 km   grid 0.0625 m   teeth 0.12 m".into();
+            }
+            ("World", "Tiles") => {
+                a.home[0] = -20. * world_samples::CYCLES as f64;
+                a.controls = Some(Box::new(world_samples::Tiles::new(s)));
             }
             ("Issues", "Bullet Thin Plate") => {
                 a.controls = Some(Box::new(thin_plate::Plates::new(s)))
@@ -378,6 +399,12 @@ impl Sample {
             player.step_frame();
             return;
         }
+        if let Some(c) = &mut self.controls {
+            if c.skip() {
+                return;
+            }
+            c.before_step(s, keys, frame, &mut self.lines);
+        }
         if let Some(m) = &mut self.dynamic {
             m.update(
                 s,
@@ -402,10 +429,16 @@ impl Sample {
         if let Some(panel) = &mut self.joint_panel {
             panel.before_step(s, keys);
         }
-        if self.name == "Pinball" {
-            s.revolute_set_motor_speed(0, if keys[0] { 25. } else { -12. });
-            s.revolute_set_motor_speed(1, if keys[1] { -25. } else { 12. });
+        if self.group == "Continuous"
+            && matches!(self.name, "Pixel Imperfect" | "Restitution Threshold")
+        {
+            self.info = format!(
+                "p.x = {:.9}   v.y = {:.9}",
+                s.body_world_point(1, 0., 0.)[0],
+                s.get_linear_velocity(1)[1]
+            );
         }
+
         if self.name == "Buoyancy" {
             let [level, density, current] = self.water;
             s.buoyancy_step(level, density, current, self.wake);
@@ -445,8 +478,15 @@ impl Sample {
             b.before(s, &mut self.lines, &mut self.points);
         }
         s.step(DT, substeps);
+        if self.name == "Pinball" {
+            let speed = if keys[0] { 20. } else { -10. };
+            s.revolute_set_motor_speed(0, speed);
+            s.revolute_set_motor_speed(1, -speed);
+            self.info = "A   Flippers".into();
+        }
         if let Some(c) = &mut self.controls {
             c.after_step(s, substeps, &mut self.info, &mut self.points);
+            c.overlay(&mut self.lines);
         }
         if let Some(b) = &mut self.bodies {
             b.after(s, &mut self.lines, &mut self.info);

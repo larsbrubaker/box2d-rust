@@ -232,42 +232,22 @@ pub const SCENES: &[&[Scene]] = &[
         ("Time of Impact", [-16.0, 45.0, 5.0], 0.0, &[]),
     ],
     &[
-        (
-            "Bounce House",
-            [0.0, 0.0, 11.25],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Bounce_House.json")),
-        ),
+        ("Bounce House", [0.0, 0.0, 11.25], -10.0, &[]),
         (
             "Bounce Humans",
             [0.0, 0.0, 12.0],
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Bounce_Humans.json")),
         ),
-        (
-            "Chain Drop",
-            [0.0, 0.0, 8.75],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Chain_Drop.json")),
-        ),
+        ("Chain Drop", [0.0, 0.0, 8.75], -10.0, &[]),
         (
             "Chain Slide",
             [0.0, 10.0, 15.0],
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Chain_Slide.json")),
         ),
-        (
-            "Drop",
-            [0.0, 1.5, 3.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Drop.json")),
-        ),
-        (
-            "Ghost Bumps",
-            [1.5, 16.0, 20.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Ghost_Bumps.json")),
-        ),
+        ("Drop", [0.0, 1.5, 3.0], -10.0, &[]),
+        ("Ghost Bumps", [1.5, 16.0, 20.0], -10.0, &[]),
         (
             "Pinball",
             [0.0, 9.0, 12.5],
@@ -298,12 +278,7 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Segment_Slide.json")),
         ),
-        (
-            "Skinny Box",
-            [1.0, 5.0, 6.25],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Continuous-Skinny_Box.json")),
-        ),
+        ("Skinny Box", [1.0, 5.0, 6.25], -10.0, &[]),
         (
             "Speculative Fallback",
             [1.0, 5.0, 6.25],
@@ -651,11 +626,6 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/World-Far_Ragdolls.json")),
         ),
-        (
-            "Tiles",
-            [-200.0, 15.0, 25.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/World-Tiles.json")),
-        ),
+        ("Tiles", [-200.0, 15.0, 25.0], -10.0, &[]),
     ],
 ];

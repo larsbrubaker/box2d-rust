@@ -255,6 +255,9 @@ impl Studio {
             panel(c, Rect::new(246., 53., 425., 28.), 6., p.panel);
             text(c, 256., 67., 12., p.text, &self.sample.info);
         }
+        if let Some(cn) = &self.sample.controls {
+            text(c, 254., h - 144., 12., p.sub, cn.details());
+        }
         button!(w - 249., h - 109., 62., "Grid", Action::Grid, self.grid);
         if self.sample.query.is_none() && self.sample.tree.is_none() {
             button!(

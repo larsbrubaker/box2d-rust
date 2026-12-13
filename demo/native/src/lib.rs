@@ -3,9 +3,11 @@ mod bodies;
 mod catalog;
 mod character;
 mod collision;
+mod continuous;
 mod determinism;
 mod joint_controls;
 mod playback;
+mod polygon_chains;
 mod recipe;
 mod restitution;
 mod robustness;
@@ -16,6 +18,8 @@ mod tests;
 mod thin_plate;
 mod tree;
 mod view;
+mod wave;
+mod world_samples;
 use agg_gui::{
     draw_ctx::DrawCtx,
     event::{Event, EventResult, Key, MouseButton},
@@ -219,7 +223,21 @@ impl Studio {
         }
     }
     fn advance(&mut self) {
+        if let Some(c) = &self.sample.controls {
+            c.camera(&self.sample.sim, &mut self.camera);
+        }
         self.sample.advance(self.keys, self.steps, self.substeps);
+        if matches!(self.name(), "Far Pyramid" | "Far Ragdolls") {
+            let prefix = if self.name() == "Far Ragdolls" {
+                "25 ragdolls"
+            } else {
+                "View center"
+            };
+            self.sample.info = format!(
+                "Single precision    {prefix}    {:.0} km from origin",
+                self.camera[0] * 0.001
+            );
+        }
         if self.name() == "Driving" {
             self.camera[0] = self.sample.sim.body_world_point(27, 0., 0.)[0] as f64;
         }
@@ -241,6 +259,11 @@ impl Studio {
             }
         } else {
             self.steps += 1;
+            if let Some((step, failed)) = self.sample.controls.as_ref().and_then(|c| c.run_state())
+            {
+                self.steps = step;
+                self.paused |= failed;
+            }
             if self.recording
                 && self
                     .sample
@@ -489,6 +512,8 @@ impl Widget for Studio {
                     self.zoom(*pos, (-*delta_y * 0.004).exp())
                 }
             }
+            Event::KeyDown { key, .. }
+                if self.sample.controls.as_mut().is_some_and(|c| c.input(key)) => {}
             Event::KeyDown {
                 key: Key::Escape, ..
             } if self.sample.replay.is_some() => self.act(Action::Inspect([0, -1, -1, -1])),
@@ -520,7 +545,15 @@ impl Widget for Studio {
                     1.
                 };
                 match k.to_ascii_lowercase() {
-                    'b' if self.name() == "Vertical Stack" => self.act(Action::Body(5)),
+                    key @ ('1'..='4' | 's' | 'c') if down && self.name() == "Drop" => {
+                        let i = match key {
+                            'c' => 4,
+                            's' => 5,
+                            _ => key as usize - '1' as usize,
+                        };
+                        self.act(Action::Body(i));
+                    }
+                    'b' if down && self.name() == "Vertical Stack" => self.act(Action::Body(5)),
                     key @ ('a' | 'b' | 'g') if self.name() == "Convex Hull" => {
                         if down {
                             box2d_wasm::geometry_hull_key(key.to_ascii_uppercase() as u32);
@@ -542,8 +575,8 @@ impl Widget for Studio {
                     'a' => self.keys[0] = down,
                     'd' => self.keys[1] = down,
                     'w' => self.keys[2] = down,
-                    's' if self.name() == "Driving" => self.keys[3] = down,
-                    'l' if self.name() != "Driving" => self.keys[3] = down,
+                    's' if matches!(self.name(), "Driving" | "Tiles") => self.keys[3] = down,
+                    'l' if !matches!(self.name(), "Driving" | "Tiles") => self.keys[3] = down,
                     _ if !down => {}
                     ' ' => self.act(Action::Play),
                     '.' => self.act(Action::Step),

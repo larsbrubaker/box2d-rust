@@ -33,6 +33,11 @@ interactive controls, and additional scene builders.
   F to toggle the walker's motor.
 - Dynamic Mover uses A and D, Space to jump, and Shift or Ctrl for speed.
 - Restitution experiments include instrumented energy and rebound tests.
+- Wave Drop uses a 32 × 32 grid. Enter a seed and select Generate to reproduce
+  a run. Solo X and Y select one grid cell, with −1 disabling the filter.
+- Polygon Chains cycles through 14 terrain tests. Chains switches between
+  individual polygons and welded loops. Drop uses 1–4, C and S.
+- World / Tiles uses 600 chunks in release builds. Use A, S and D to drive.
 - Rollback captures frames every 20 steps until sleep. Choose a snapshot and
   select Roll Back to compare the new sleep step and transform hash.
 - Vertical Stack supports shape and size changes and B to launch fast bodies.
@@ -52,8 +57,8 @@ interactive controls, and additional scene builders.
 - Replay accepts Rust seed snapshots. C recordings use native structure
   layouts. Viewer controls, query inspection and selection need further
   comparison against the upstream viewer.
-- Some default recipes use reduced benchmark counts. Several character,
-  continuous, event, issue and world samples still use simplified setups,
+- Some default recipes use reduced benchmark counts. Several event,
+  shape and other samples still use simplified setups,
   controls or runtime logic. Buoyancy uses a fixed irregular gravel polygon.
 - Studio uses single precision, including the far-world samples, and targets
   desktop viewports at least 960 by 610 pixels.

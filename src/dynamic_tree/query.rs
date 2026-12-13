@@ -22,91 +22,64 @@ impl DynamicTree {
         &self,
         aabb: Aabb,
         mask_bits: u64,
-        mut callback: impl FnMut(i32, u64) -> bool,
+        callback: impl FnMut(i32, u64) -> bool,
     ) -> TreeStats {
-        let mut result = TreeStats::default();
-
-        if self.node_count == 0 {
-            return result;
-        }
-
-        let mut stack = [0i32; TREE_STACK_SIZE];
-        let mut stack_count = 0usize;
-        stack[stack_count] = self.root;
-        stack_count += 1;
-
-        while stack_count > 0 {
-            stack_count -= 1;
-            let node_id = stack[stack_count];
-
-            let node = &self.nodes[node_id as usize];
-            result.node_visits += 1;
-
-            if aabb_overlaps(node.aabb, aabb) && (node.category_bits & mask_bits) != 0 {
-                if node.is_leaf() {
-                    // callback to user code with proxy id
-                    let proceed = callback(node_id, node.user_data);
-                    result.leaf_visits += 1;
-
-                    if !proceed {
-                        return result;
-                    }
-                } else if stack_count < TREE_STACK_SIZE - 1 {
-                    stack[stack_count] = node.child1;
-                    stack_count += 1;
-                    stack[stack_count] = node.child2;
-                    stack_count += 1;
-                } else {
-                    debug_assert!(stack_count < TREE_STACK_SIZE - 1);
-                }
-            }
-        }
-
-        result
+        self.overlap_pairs(aabb, Some(mask_bits), callback)
     }
 
-    /// Query an AABB for overlapping proxies with no filtering.
-    /// (b2DynamicTree_QueryAll)
-    pub fn query_all(&self, aabb: Aabb, mut callback: impl FnMut(i32, u64) -> bool) -> TreeStats {
-        let mut result = TreeStats::default();
+    pub fn query_all(&self, aabb: Aabb, callback: impl FnMut(i32, u64) -> bool) -> TreeStats {
+        self.overlap_pairs(aabb, None, callback)
+    }
 
-        if self.node_count == 0 {
-            return result;
+    // Upstream visits both siblings before descending into either subtree.
+    // Leaf callbacks run immediately in left-to-right order. Reversing two
+    // hits at a chain vertex can change the clipped time of impact.
+    fn overlap_pairs(
+        &self,
+        aabb: Aabb,
+        mask: Option<u64>,
+        mut callback: impl FnMut(i32, u64) -> bool,
+    ) -> TreeStats {
+        let mut stats = TreeStats::default();
+        if self.root == NULL_INDEX {
+            return stats;
         }
-
-        let mut stack = [0i32; TREE_STACK_SIZE];
-        let mut stack_count = 0usize;
-        stack[stack_count] = self.root;
-        stack_count += 1;
-
-        while stack_count > 0 {
-            stack_count -= 1;
-            let node_id = stack[stack_count];
-
-            let node = &self.nodes[node_id as usize];
-            result.node_visits += 1;
-
-            if aabb_overlaps(node.aabb, aabb) {
+        let mut stack = [0; TREE_STACK_SIZE];
+        stack[0] = self.root;
+        let mut count = 1;
+        while count > 0 {
+            count -= 1;
+            let parent = stack[count];
+            let p = &self.nodes[parent as usize];
+            let pair = if p.is_leaf() {
+                [parent, NULL_INDEX]
+            } else {
+                [p.child1, p.child2]
+            };
+            stats.node_visits += 1;
+            for id in pair {
+                if id == NULL_INDEX {
+                    continue;
+                }
+                let node = &self.nodes[id as usize];
+                if !aabb_overlaps(node.aabb, aabb) {
+                    continue;
+                }
                 if node.is_leaf() {
-                    // callback to user code with proxy id
-                    let proceed = callback(node_id, node.user_data);
-                    result.leaf_visits += 1;
-
-                    if !proceed {
-                        return result;
+                    if mask.is_some_and(|m| m & node.category_bits == 0) {
+                        continue;
                     }
-                } else if stack_count < TREE_STACK_SIZE - 1 {
-                    stack[stack_count] = node.child1;
-                    stack_count += 1;
-                    stack[stack_count] = node.child2;
-                    stack_count += 1;
+                    stats.leaf_visits += 1;
+                    if !callback(id, node.user_data) {
+                        return stats;
+                    }
                 } else {
-                    debug_assert!(stack_count < TREE_STACK_SIZE - 1);
+                    stack[count] = id;
+                    count += 1;
                 }
             }
         }
-
-        result
+        stats
     }
 
     /// Ray cast against the proxies in the tree. The callback performs an

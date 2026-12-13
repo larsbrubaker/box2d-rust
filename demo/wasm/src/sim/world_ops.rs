@@ -86,3 +86,85 @@ impl SimWorld {
         );
     }
 }
+
+impl SimWorld {
+    pub fn first_contact_overlap(&self, id: usize) -> f32 {
+        let contacts = box2d_rust::body::body_get_contact_data(&self.world, self.body_id_at(id), 1);
+        let Some(c) = contacts.first() else {
+            return 0.;
+        };
+        let m = &c.manifold;
+        m.points[..m.point_count as usize]
+            .iter()
+            .map(|p| -p.separation)
+            .fold(0., f32::max)
+    }
+    pub fn ghost_ramp(&mut self, ground: usize, bevel: f32, friction: f32) {
+        use box2d_rust::{
+            geometry::make_offset_polygon,
+            hull::compute_hull,
+            math_functions::{make_rot, Vec2},
+            shape::create_polygon_shape,
+            types::default_shape_def,
+        };
+        use std::f32::consts::{FRAC_1_SQRT_2 as M, FRAC_PI_4};
+        let mut def = default_shape_def();
+        def.material.friction = friction;
+        let b = 4. + bevel;
+        let corners = if bevel > 0. {
+            vec![
+                (b, 0.2),
+                (4., 0.25),
+                (-4., 0.25),
+                (-b, 0.2),
+                (-b, -0.2),
+                (-4., -0.25),
+                (4., -0.25),
+                (b, -0.2),
+            ]
+        } else {
+            vec![(4., 0.25), (-4., 0.25), (-4., -0.25), (4., -0.25)]
+        };
+        let hull = compute_hull(
+            &corners
+                .into_iter()
+                .map(|(x, y)| Vec2 { x, y })
+                .collect::<Vec<_>>(),
+        );
+        let body = self.body_id_at(ground);
+        for side in [-1., 0., 1.] {
+            let mut x = if side == 0. {
+                -8.
+            } else {
+                side * (12. + 4. * M + 0.25 * M)
+            };
+            let mut y = if side == 0. {
+                0.
+            } else {
+                0.25 + 4. * M - 0.25 * M
+            };
+            for _ in 0..3 {
+                let p = make_offset_polygon(&hull, Vec2 { x, y }, make_rot(side * FRAC_PI_4));
+                create_polygon_shape(&mut self.world, body, &def, &p);
+                x += if side == 0. { 8. } else { side * 8. * M };
+                if side != 0. {
+                    y += 8. * M;
+                }
+            }
+        }
+    }
+}
+
+impl SimWorld {
+    pub fn attach_terrain_polygon(
+        &mut self,
+        index: usize,
+        p: &box2d_rust::collision::Polygon,
+        friction: f32,
+    ) {
+        let mut def = box2d_rust::types::default_shape_def();
+        def.material.friction = friction;
+        let id = self.body_id_at(index);
+        box2d_rust::shape::create_polygon_shape(&mut self.world, id, &def, p);
+    }
+}

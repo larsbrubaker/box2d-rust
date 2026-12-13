@@ -545,3 +545,85 @@ fn robustness_tuning() {
         assert_eq!(s.joint_count(), joints);
     }
 }
+
+#[test]
+fn tile_chains_and_far_gate() {
+    let mut app = studio_scene("World", "Tiles");
+    let count = app.sample.sim.body_count();
+    assert_eq!(count, if cfg!(debug_assertions) { 483 } else { 28603 });
+    app.act(Action::Body(4));
+    app.act(Action::Body(3));
+    app.keys[1] = true;
+    for _ in 0..4 {
+        app.advance();
+    }
+    assert!(app.sample.info.contains("chains"));
+    assert!((app.camera[0] - app.home[0] - 20.).abs() < 1.);
+    app.act(Action::Body(4));
+    assert_eq!(app.sample.sim.body_count(), count);
+    let mut gate = studio_scene("World", "Far Gate");
+    gate.keys[1] = true;
+    for _ in 0..3 {
+        gate.advance();
+    }
+    let rows = gate
+        .sample
+        .controls
+        .as_ref()
+        .unwrap()
+        .controls(&gate.sample.sim);
+    assert!(rows[2].0.contains("-0.27"));
+}
+
+#[test]
+fn continuous_launch_controls() {
+    for name in [
+        "Chain Drop",
+        "Skinny Box",
+        "Bounce House",
+        "Safety Factor",
+        "Ghost Bumps",
+    ] {
+        let mut app = studio_scene("Continuous", name);
+        for _ in 0..35 {
+            app.advance();
+        }
+        if name == "Bounce House" {
+            assert!(!app.sample.points.is_empty());
+        }
+        let s = &mut app.sample.sim;
+        let c = app.sample.controls.as_mut().unwrap();
+        let order: &[usize] = match name {
+            "Ghost Bumps" => &[0, 1, 2, 2, 3, 4, 5, 0],
+            "Bounce House" => &[0, 1, 0, 0, 1],
+            _ => &[0, 1, 2],
+        };
+        for &i in order {
+            c.adjust(s, i, 0.7);
+        }
+        for _ in 0..120 {
+            app.advance();
+        }
+        assert_eq!(app.sample.sim.body_count(), 2, "{name}");
+    }
+}
+
+#[test]
+fn drop_modes_and_bounce_humans() {
+    let mut app = studio_scene("Continuous", "Drop");
+    for (i, count) in [2, 2, 12, 7, 1].into_iter().enumerate() {
+        app.act(Action::Body(i));
+        assert_eq!(app.sample.sim.body_count(), count);
+    }
+    app.act(Action::Body(0));
+    app.act(Action::Body(5));
+    for _ in 0..60 {
+        app.advance();
+    }
+    assert_eq!(app.steps, 1);
+    let mut app = studio_scene("Continuous", "Bounce Humans");
+    for _ in 0..500 {
+        app.advance();
+    }
+    assert_eq!(app.sample.sim.body_count(), 56);
+}

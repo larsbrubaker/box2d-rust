@@ -335,6 +335,33 @@ pub fn collide_chain_segment_and_polygon(
                     return manifold;
                 }
                 NormalType::Admit => {
+                    // A GJK vertex pair can still represent a face contact. Prefer
+                    // the two clipped points to stabilize the next continuous step.
+                    let separation = dot(normal1, sub(p_b, p1));
+                    if separation > output.distance - 0.1 * linear_slop() {
+                        let i = cache.index_b[0] as usize;
+                        let prev = (i + count - 1) % count;
+                        let b1 = if dot(normal1, normals[prev]) < dot(normal1, normals[i]) {
+                            prev
+                        } else {
+                            i
+                        };
+                        let b2 = (b1 + 1) % count;
+                        let face = clip_segments(
+                            p1,
+                            p2,
+                            vertices[b1],
+                            vertices[b2],
+                            normal1,
+                            0.,
+                            radius_b,
+                            make_id(0, b2 as i32),
+                            make_id(1, b1 as i32),
+                        );
+                        if face.point_count == 2 {
+                            return face;
+                        }
+                    }
                     manifold.normal = normal;
                     let cp = &mut manifold.points[0];
                     cp.point = p_a;
