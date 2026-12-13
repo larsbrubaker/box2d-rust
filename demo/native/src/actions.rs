@@ -163,14 +163,6 @@ impl Studio {
                 )
             }
             Action::Lock(i) => self.sample.toggle_lock(i),
-            Action::Water(i) => {
-                let v = &mut self.sample.water[i];
-                *v += 1.;
-                if *v > [12., 5., 5.][i] {
-                    *v = [0., 0., -5.][i];
-                }
-                self.sample.wake = true;
-            }
             Action::Chain => self.sample.chain_outline(!self.sample.merged),
             Action::Spawn => {
                 self.checkpoint = None;

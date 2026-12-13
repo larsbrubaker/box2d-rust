@@ -5,6 +5,8 @@ mod character;
 mod collision;
 mod continuous;
 mod determinism;
+mod events;
+mod fluids;
 mod joint_controls;
 mod playback;
 mod polygon_chains;
@@ -12,6 +14,7 @@ mod recipe;
 mod restitution;
 mod robustness;
 mod samples;
+mod shapes;
 mod stacking;
 #[cfg(test)]
 mod tests;
@@ -60,7 +63,7 @@ enum Action {
     Zoom(f64),
     Spawn,
     Chain,
-    Water(usize),
+
     Lock(usize),
     Experiment(restitution::Setting),
     Mover(usize),
@@ -395,6 +398,15 @@ impl Widget for Studio {
                         } else {
                             self.pan = true;
                         }
+                    } else if *button == MouseButton::Left
+                        && modifiers.ctrl
+                        && self
+                            .sample
+                            .controls
+                            .as_mut()
+                            .is_some_and(|c| c.drag_start([x, y]))
+                    {
+                        self.pan = false;
                     } else if let Some(q) = &mut self.sample.world_query {
                         if *button == MouseButton::Left {
                             q.down([x, y], modifiers.shift);
@@ -427,6 +439,10 @@ impl Widget for Studio {
             }
             Event::MouseMove { pos } => {
                 let end = self.world(*pos).map(|v| v as f32);
+                if let Some(c) = &mut self.sample.controls {
+                    c.drag_move(end);
+                    c.overlay(&mut self.sample.lines);
+                }
                 if let Some(q) = &mut self.sample.world_query {
                     if q.sliding {
                         q.act(
@@ -482,6 +498,10 @@ impl Widget for Studio {
                 }
             }
             Event::MouseUp { .. } | Event::FocusLost => {
+                if let Some(c) = &mut self.sample.controls {
+                    c.drag_end(&mut self.sample.sim, matches!(e, Event::FocusLost));
+                    c.overlay(&mut self.sample.lines);
+                }
                 if let Some(q) = &mut self.sample.query {
                     q.up();
                 }
@@ -553,6 +573,7 @@ impl Widget for Studio {
                         };
                         self.act(Action::Body(i));
                     }
+                    'b' if down && self.name() == "Sensor Hits" => self.act(Action::Body(1)),
                     'b' if down && self.name() == "Vertical Stack" => self.act(Action::Body(5)),
                     key @ ('a' | 'b' | 'g') if self.name() == "Convex Hull" => {
                         if down {
@@ -575,8 +596,12 @@ impl Widget for Studio {
                     'a' => self.keys[0] = down,
                     'd' => self.keys[1] = down,
                     'w' => self.keys[2] = down,
-                    's' if matches!(self.name(), "Driving" | "Tiles") => self.keys[3] = down,
-                    'l' if !matches!(self.name(), "Driving" | "Tiles") => self.keys[3] = down,
+                    's' if matches!(self.name(), "Driving" | "Tiles" | "Contact") => {
+                        self.keys[3] = down
+                    }
+                    'l' if !matches!(self.name(), "Driving" | "Tiles" | "Contact") => {
+                        self.keys[3] = down
+                    }
                     _ if !down => {}
                     ' ' => self.act(Action::Play),
                     '.' => self.act(Action::Step),

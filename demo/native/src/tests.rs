@@ -627,3 +627,142 @@ fn drop_modes_and_bounce_humans() {
     }
     assert_eq!(app.sample.sim.body_count(), 56);
 }
+
+#[test]
+fn event_samples() {
+    let mut app = studio_scene("Events", "Sensor Bookend");
+    app.sample.sim.set_transform(3, -2., 1., 0.);
+    app.advance();
+    assert!(
+        app.sample.info.contains("Visiting 1   true"),
+        "{}",
+        app.sample.info
+    );
+    app.act(Action::Body(0));
+    app.advance();
+    assert!(app.sample.info.contains("Visiting 1   false"));
+    app.act(Action::Body(0));
+    app.advance();
+    assert_eq!(app.sample.sim.body_count(), 4);
+    for i in [1, 2, 2, 1, 4, 5, 5, 4, 7, 8, 8, 7] {
+        app.act(Action::Body(i));
+        app.advance();
+    }
+    let mut app = studio_scene("Events", "Body Move");
+    for _ in 0..80 {
+        app.advance();
+    }
+    assert_eq!(app.sample.sim.body_count(), 51);
+    app.act(Action::Body(0));
+    let mut app = studio_scene("Events", "Sensor Hits");
+    for _ in 0..18 {
+        app.advance();
+    }
+    assert_eq!(app.sample.sim.joint_count(), 1);
+    assert!(
+        app.sample.info.contains("Begin touch    3"),
+        "{}",
+        app.sample.info
+    );
+    let mut app = studio_scene("Events", "Circle Impulse");
+    for _ in 0..40 {
+        app.advance();
+    }
+    assert!(app
+        .sample
+        .controls
+        .as_ref()
+        .unwrap()
+        .details()
+        .contains("25.00"));
+    let mut app = studio_scene("Events", "Sensor Funnel");
+    assert_eq!(app.sample.sim.body_count(), 15);
+    app.act(Action::Body(0));
+    for _ in 0..32 {
+        app.advance();
+    }
+    assert_eq!(app.sample.sim.body_count(), 11);
+    let mut app = studio_scene("Events", "Projectile Event");
+    let c = app.sample.controls.as_mut().unwrap();
+    assert!(c.drag_start([-2., 1.]));
+    c.drag_move([10., 1.]);
+    c.drag_end(&mut app.sample.sim, false);
+    assert_eq!(app.sample.sim.body_count(), 10);
+    for _ in 0..30 {
+        app.advance();
+    }
+    assert_eq!(app.sample.sim.body_count(), 9);
+}
+
+#[test]
+fn shapes_controls() {
+    fn adjust(a: &mut samples::Sample, i: usize, t: f32) {
+        a.controls.as_mut().unwrap().adjust(&mut a.sim, i, t);
+        a.advance([false; 4], 1, 4);
+        assert!(a.sim.positions().iter().all(|x| x.is_finite()));
+    }
+    let mut a = studio_scene("Shapes", "Buoyancy").sample;
+    for i in 0..5 {
+        adjust(&mut a, i, 0.25);
+    }
+    assert_eq!(a.controls.as_ref().unwrap().water(), Some([10., 3., 3.]));
+    for _ in 0..11 {
+        adjust(&mut a, 5, 0.);
+    }
+    assert_eq!(a.sim.body_count(), 201);
+    let mut a = studio_scene("Benchmark", "Buoyancy").sample;
+    a.advance([false; 4], 90, 4);
+    let [w, l, r] = a.controls.as_ref().unwrap().water().unwrap();
+    assert!(w == 100. && l < 25. && r > 25.);
+    assert_eq!(
+        a.sim.body_count(),
+        if cfg!(debug_assertions) { 401 } else { 8001 }
+    );
+    let mut a = studio_scene("Shapes", "Wind").sample;
+    for t in [0., 1., 0.25] {
+        adjust(&mut a, 0, t);
+        adjust(&mut a, 5, t);
+        assert_eq!(a.sim.body_count(), 2 + (59. * t).round() as usize);
+        assert_eq!(a.sim.joint_count() + 1, a.sim.body_count());
+    }
+    let mut a = studio_scene("Shapes", "Tangent Speed").sample;
+    for frame in 0..51 {
+        a.advance([false; 4], frame, 4);
+    }
+    assert_eq!(a.sim.body_count(), 4);
+    adjust(&mut a, 0, 0.5);
+    assert_eq!(a.sim.body_count(), 1);
+    let mut a = studio_scene("Shapes", "Filter").sample;
+    for i in 0..6 {
+        adjust(&mut a, i, 0.);
+        assert!(!a.controls.as_ref().unwrap().controls(&a.sim)[i].1);
+    }
+    let mut a = studio_scene("Shapes", "Modify Geometry").sample;
+    for i in [1, 2, 3, 0, 4, 5, 6, 7] {
+        adjust(&mut a, i, 0.4);
+    }
+    assert_eq!(a.sim.get_body_type(2), 2);
+    assert!(a.sim.get_mass(2) > 10.);
+    let mut a = studio_scene("Shapes", "Chain Segment").sample;
+    for _ in 0..34 {
+        adjust(&mut a, 2, 0.);
+    }
+    for i in [0, 0, 0, 1] {
+        adjust(&mut a, i, 0.);
+    }
+    assert_eq!(a.sim.body_count(), 2);
+    let mut a = studio_scene("Shapes", "Chain Shape").sample;
+    for i in [0, 1, 2, 3, 1] {
+        adjust(&mut a, i, 0.5);
+    }
+    assert_eq!(a.sim.body_count(), 2);
+    let mut a = studio_scene("Shapes", "Compound Shapes").sample;
+    adjust(&mut a, 0, 0.);
+    adjust(&mut a, 1, 0.);
+    assert_eq!(a.sim.body_count(), 9);
+    assert_eq!(a.lines.len(), 16);
+    let mut a = studio_scene("Shapes", "Explosion").sample;
+    adjust(&mut a, 0, 0.);
+    assert_eq!(a.lines.len(), 128);
+    assert!(a.sim.get_linear_velocity(1)[0] > 0.);
+}

@@ -682,18 +682,34 @@ impl SimWorld {
 impl SimWorld {
     /// The tank has a single static boundary body followed by free bodies.
     pub fn buoyancy_step(&mut self, level: f32, density: f32, current: f32, wake: bool) {
+        self.buoyancy_plane(level, density, current, 4., 4., 0., 1., wake)
+    }
+    pub fn buoyancy_plane(
+        &mut self,
+        level: f32,
+        density: f32,
+        current: f32,
+        linear: f32,
+        angular: f32,
+        nx: f32,
+        ny: f32,
+        wake: bool,
+    ) {
         for i in 1..self.bodies.len() {
+            if !self.is_body_alive(i) {
+                continue;
+            }
             let body = self.body_id_at(i);
             for shape in box2d_rust::body::body_get_shapes(&self.world, body, 1) {
                 box2d_rust::shape::shape_apply_buoyancy(
                     &mut self.world,
                     shape,
-                    m::Vec2 { x: 0., y: 1. },
+                    m::Vec2 { x: nx, y: ny },
                     m::to_pos(m::Vec2 { x: 0., y: level }),
                     density,
                     m::Vec2 { x: current, y: 0. },
-                    4.,
-                    4.,
+                    linear,
+                    angular,
                     wake,
                 );
             }

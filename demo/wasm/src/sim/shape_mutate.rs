@@ -276,4 +276,14 @@ impl SimWorld {
             material_index,
         );
     }
+
+    pub fn chain_set_all_surfaces(&mut self, index: usize, friction: f32, restitution: f32) {
+        use box2d_rust::shape::chain_set_all_surface_materials;
+        let mut material = default_surface_material();
+        material.friction = friction;
+        material.restitution = restitution;
+        material.custom_color = 0x4682b4;
+        material.user_material_id = 42;
+        chain_set_all_surface_materials(&mut self.world, self.chains[index], material);
+    }
 }

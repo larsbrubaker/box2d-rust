@@ -15,22 +15,20 @@ impl Studio {
             draw_tree(c, r, p, t, xy);
             return;
         }
-        if self.name() == "Buoyancy" {
-            panel(
-                c,
-                Rect::new(
-                    r.x,
-                    r.y,
-                    r.width,
-                    (xy(0., self.sample.water[0])[1] - r.y).clamp(0., r.height),
-                ),
-                0.,
-                if self.effective == Some(Theme::Dark) {
-                    0x143751
-                } else {
-                    0xb0def8
-                },
-            );
+        if let Some([width, left, right]) = self.sample.controls.as_ref().and_then(|a| a.water()) {
+            c.set_fill_color(rgb(if self.effective == Some(Theme::Dark) {
+                0x143751
+            } else {
+                0xb0def8
+            }));
+            c.begin_path();
+            let [x, y] = xy(-width, 0.);
+            c.move_to(x, y);
+            for [x, y] in [xy(width, 0.), xy(width, right), xy(-width, left)] {
+                c.line_to(x, y);
+            }
+            c.close_path();
+            c.fill();
         }
         if self.grid {
             let spacing = scale * 2f64.powf((42. / scale).log2().ceil());
@@ -159,6 +157,44 @@ impl Studio {
         }
         for v in &self.sample.lines {
             line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.6, p.accent);
+        }
+        if self.sample.group == "Shapes" {
+            match self.name() {
+                "Filter" | "Custom Filter" => {
+                    let custom = self.name() == "Custom Filter";
+                    for (i, v) in self
+                        .sample
+                        .sim
+                        .positions()
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .enumerate()
+                        .skip(1)
+                        .take(if custom { 10 } else { 3 })
+                    {
+                        let [x, y] = xy(v[0], v[1]);
+                        let label = if custom {
+                            (i - 1).to_string()
+                        } else {
+                            format!("Player {i}")
+                        };
+                        text(c, x - if custom { 4. } else { 23. }, y, 12., p.text, &label);
+                    }
+                }
+                "Rolling Resistance" => {
+                    for i in 0..20 {
+                        let [x, y] = xy(-41.5, 2. * i as f32 + 1.);
+                        text(c, x, y, 12., p.text, &format!("{:.2}", 0.02 * i as f32));
+                    }
+                }
+                "Offset" | "Chain Shape" => {
+                    let unit = if self.name() == "Offset" { 1. } else { 0.5 };
+                    line(c, xy(0., 0.), xy(unit, 0.), 2., 0xe13964);
+                    line(c, xy(0., 0.), xy(0., unit), 2., 0x309867);
+                }
+                _ => {}
+            }
         }
         if self.sample.ghost.is_some() {
             for (y, label) in [(4.2, "Unfiltered"), (1.2, "Shallow contacts rejected")] {
