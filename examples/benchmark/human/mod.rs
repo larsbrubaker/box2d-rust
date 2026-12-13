@@ -120,22 +120,22 @@ pub(crate) fn attach_revolute_joint(
 pub fn destroy_human(world: &mut World, human: &mut Human) {
     debug_assert!(human.is_spawned);
 
-    for i in 0..BONE_COUNT {
-        if human.bones[i].joint_id.is_null() {
+    for bone in &mut human.bones {
+        if bone.joint_id.is_null() {
             continue;
         }
 
-        destroy_joint(world, human.bones[i].joint_id, false);
-        human.bones[i].joint_id = JointId::default();
+        destroy_joint(world, bone.joint_id, false);
+        bone.joint_id = JointId::default();
     }
 
-    for i in 0..BONE_COUNT {
-        if human.bones[i].body_id.is_null() {
+    for bone in &mut human.bones {
+        if bone.body_id.is_null() {
             continue;
         }
 
-        destroy_body(world, human.bones[i].body_id);
-        human.bones[i].body_id = BodyId::default();
+        destroy_body(world, bone.body_id);
+        bone.body_id = BodyId::default();
     }
 
     human.is_spawned = false;

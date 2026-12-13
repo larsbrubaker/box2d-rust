@@ -3,6 +3,13 @@ name: Deploy Demo to GitHub Pages
 on:
   push:
     branches: [main]
+    # Avoid superseding an active deployment for unrelated examples or docs.
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'demo/native/**'
+      - 'demo/wasm/**'
   workflow_dispatch:
 
 permissions:
