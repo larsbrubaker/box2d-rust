@@ -40,8 +40,10 @@ jobs:
         with:
           repository: larsbrubaker/tess2-rust
           path: tess2-rust
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          # LLVM in Rust 1.100 fails to select CONVERT_LOW_U for AGG preview swatches with simd128.
+          toolchain: 1.97.1
           targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@wasm-pack
       - name: Build Box2D Studio
