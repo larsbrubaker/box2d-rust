@@ -207,9 +207,9 @@ impl Studio {
                 681.,
                 y,
                 98.,
-                &format!("{} substeps", self.substeps),
-                Action::Substeps,
-                false
+                &format!("Solver   {}×", self.substeps),
+                Action::SolverPanel,
+                self.solver_panel
             );
             if w >= 945. && self.sample.gravity != 0. && GROUPS[self.group] != "Replay" {
                 button!(
@@ -265,7 +265,11 @@ impl Studio {
             &format!(
                 "Frame {}    /    {:.2} s     {}",
                 self.steps,
-                self.steps as f32 * self.step_duration(),
+                if self.sample.replay.is_some() {
+                    self.steps as f64 * self.step_duration() as f64
+                } else {
+                    self.elapsed
+                },
                 if self.name() == "Desk Lamp" || self.sample.tree.is_some() {
                     ""
                 } else {
@@ -296,6 +300,17 @@ impl Studio {
         button!(w - 55., 54., 34., "+", Action::Zoom(0.8), false);
         if self.sample.replay.is_some() {
             self.replay_panel(c, &p);
+        } else if self.solver_panel {
+            for (i, (setting, label, on)) in self.solver_rows().into_iter().enumerate() {
+                button!(
+                    w - 202.,
+                    h - 164. - 34. * i as f64,
+                    182.,
+                    &label,
+                    Action::Solver(setting),
+                    on
+                );
+            }
         } else if let Some(rows) = self
             .sample
             .controls

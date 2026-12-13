@@ -1,7 +1,7 @@
 //! Continuous / Wave Drop and Rough Wave Drop.
 // SPDX-FileCopyrightText: 2026 Erin Catto
 // SPDX-License-Identifier: MIT
-use super::{samples::Controls, Key, SimWorld, DT};
+use super::{samples::Controls, Key, SimWorld};
 use box2d_rust::{
     constants::linear_slop,
     geometry::{make_box, make_rounded_box},
@@ -278,7 +278,7 @@ impl Controls for Wave {
                 self.generate(s);
             }
             for _ in 0..20 {
-                s.step(DT, steps);
+                s.step(s.dt(), steps);
                 self.measure(s);
                 if !self.auto {
                     break;
@@ -328,7 +328,7 @@ fn wave_oracle() {
         let indices: Vec<_> = wave.ids.iter().map(|p| p.1 as u32).collect();
         for hash in expected {
             for _ in 0..60 {
-                s.step(DT, 4);
+                s.step(s.dt(), 4);
                 wave.measure(&s);
             }
             assert_eq!(s.hash_body_transforms(&indices), hash);
@@ -357,7 +357,7 @@ fn solo_uses_the_full_grid_random_sequence() {
     assert_eq!(s.get_linear_velocity(w.ids[0].1), velocity);
     assert_eq!(s.get_angular_velocity(w.ids[0].1), spin);
     w.adjust(&mut s, 8, 0.);
-    s.step(DT, 4);
+    s.step(s.dt(), 4);
     w.after_step(&mut s, 4, &mut String::new(), &mut vec![]);
     assert_eq!(w.frame, 21);
 }

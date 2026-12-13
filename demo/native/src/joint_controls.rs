@@ -558,7 +558,7 @@ impl Panel {
                     }
                 }
             }
-            "Motor Joint" => self.advance_target(s, super::DT),
+            "Motor Joint" => self.advance_target(s, s.dt()),
             _ => {}
         }
     }

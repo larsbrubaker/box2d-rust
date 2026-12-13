@@ -59,6 +59,8 @@ use mover::PogoShape;
 #[wasm_bindgen]
 pub struct SimWorld {
     pub(crate) world: World,
+    hertz: f32,
+    human_seed: u32,
     /// Raw body indices in creation order; positions() reports in this order.
     pub(crate) bodies: Vec<i32>,
     /// Joint ids in creation order; joint_anchors() reports in this order.
@@ -139,6 +141,8 @@ impl SimWorld {
         };
         SimWorld {
             world: World::new(&world_def),
+            hertz: 60.,
+            human_seed: 12345,
             bodies: Vec::new(),
             joints: Vec::new(),
             shapes: Vec::new(),
@@ -233,7 +237,7 @@ impl SimWorld {
     /// Drives the mouse-grab kinematic target before stepping when `dt > 0`.
     pub fn step(&mut self, dt: f32, sub_step_count: i32) {
         self.grab.pre_step(&mut self.world, dt);
-        if dt > 0.0 {
+        if dt >= 0.0 {
             self.prepare_filters();
             world_step(&mut self.world, dt, sub_step_count);
         }

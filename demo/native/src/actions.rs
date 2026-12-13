@@ -162,6 +162,7 @@ impl Studio {
                     &mut self.sample.lines,
                 );
                 self.steps = 0;
+                self.elapsed = 0.;
                 self.gravity = true;
                 self.time = 0.;
             }
@@ -191,13 +192,8 @@ impl Studio {
                     0.65,
                 );
             }
-            Action::Substeps => {
-                self.substeps = if self.substeps >= 8 {
-                    1
-                } else {
-                    self.substeps * 2
-                }
-            }
+            Action::SolverPanel => self.solver_panel = !self.solver_panel,
+            Action::Solver(k) => self.change_solver(k, self.mouse.x),
             Action::Gravity => {
                 self.gravity = !self.gravity;
                 self.sample.sim.set_gravity(
@@ -211,7 +207,7 @@ impl Studio {
             }
             Action::Checkpoint => {
                 self.sample.sim.mouse_up();
-                self.checkpoint = Some((self.sample.sim.snapshot(), self.steps));
+                self.checkpoint = Some((self.sample.sim.snapshot(), self.steps, self.elapsed));
             }
             Action::PickFrame(i) => {
                 if let Some(h) = self
@@ -234,6 +230,7 @@ impl Studio {
                     self.sample.sim.mouse_up();
                     if self.sample.sim.restore(image) {
                         self.steps = *frame;
+                        self.elapsed = *frame as f64 * self.sample.sim.dt() as f64;
                         self.sample.info = format!("Resimulating from step {frame}");
                         self.time = 0.;
                         self.paused = false;
@@ -242,10 +239,11 @@ impl Studio {
                 }
             }
             Action::Restore => {
-                if let Some((image, step)) = &self.checkpoint {
+                if let Some((image, step, elapsed)) = &self.checkpoint {
                     self.sample.sim.mouse_up();
                     if self.sample.sim.restore(image) {
                         self.steps = *step;
+                        self.elapsed = *elapsed;
                         if let Some(h) = &mut self.sample.hinges {
                             h.resume(*step);
                             self.sample.info.clear();

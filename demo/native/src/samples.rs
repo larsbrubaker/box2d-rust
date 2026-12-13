@@ -263,7 +263,7 @@ impl Sample {
                 }
                 assert!(s.start_recording());
                 for _ in 0..240 {
-                    s.step(DT, 4);
+                    s.step(s.dt(), 4);
                 }
                 a.replay = box2d_wasm::SimPlayer::open(&s.stop_recording());
             }
@@ -354,6 +354,8 @@ impl Sample {
         }
         if let Some(c) = &mut self.controls {
             if c.skip() {
+                // Paused frames still update contact pairs in Sample::Step.
+                s.step(0., substeps);
                 return;
             }
             c.before_step(s, keys, frame, &mut self.lines);
@@ -361,7 +363,7 @@ impl Sample {
         if let Some(m) = &mut self.dynamic {
             m.update(
                 s,
-                DT,
+                s.dt(),
                 axis as f32,
                 self.speed_scale,
                 keys[2],
@@ -372,7 +374,7 @@ impl Sample {
             m.elevator(s);
         }
         if let Some(g) = &mut self.ghost {
-            let [x, y] = g.step(s, DT, substeps);
+            let [x, y] = g.step(s, s.dt(), substeps);
             self.info = format!(
                 "Rejected {}     Horizontal velocity {x:.3} / {y:.3}",
                 g.rejected
@@ -392,22 +394,20 @@ impl Sample {
             );
         }
 
-        if keys[3] {
-            match self.name {
-                "Locked Joints" => s.apply_linear_impulse_to_center(2, 100., 0., true),
-                "Motion Lock Joint" => {
-                    for b in 1..=3 {
-                        s.apply_linear_impulse_to_center(b, 5., 5., true);
-                        s.apply_angular_impulse(b, 2.);
-                    }
-                }
-                _ => {}
+        if keys[3] && self.name == "Motion Lock Joint" {
+            for b in 1..=3 {
+                s.apply_linear_impulse_to_center(b, 5., 5., true);
+                s.apply_angular_impulse(b, 2.);
             }
         }
         if let Some(b) = &mut self.bodies {
             b.before(s, &mut self.lines, &mut self.points);
         }
-        s.step(DT, substeps);
+        s.step(s.dt(), substeps);
+        // These controls run in DrawControls, after the physics step.
+        if keys[3] && self.name == "Locked Joints" {
+            s.apply_linear_impulse_to_center(2, 100., 0., true);
+        }
         if self.name == "Pinball" {
             let speed = if keys[0] { 20. } else { -10. };
             s.revolute_set_motor_speed(0, speed);
@@ -422,7 +422,7 @@ impl Sample {
             b.after(s, &mut self.lines, &mut self.info);
         }
         if self.name == "User Constraint" {
-            let [a, b] = s.user_constraint(DT, &mut self.lines);
+            let [a, b] = s.user_constraint(s.dt(), &mut self.lines);
             self.info = format!("Forces {a:.2}, {b:.2} N");
         }
         if let Some(panel) = &mut self.joint_panel {

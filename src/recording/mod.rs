@@ -26,6 +26,7 @@ mod snapshot;
 mod snapshot_joints;
 mod snapshot_structs;
 mod snapshot_world;
+mod upstream;
 mod write;
 
 pub use ops::*;

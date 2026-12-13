@@ -116,7 +116,7 @@ impl Batch {
         a
     }
     fn rebuild(&mut self, s: &mut SimWorld) {
-        *s = SimWorld::new(-10.);
+        s.rebuild_scene(-10.);
         let start = Instant::now();
         let mut r = Random(1234);
         let f = &self.field;

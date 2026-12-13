@@ -168,3 +168,63 @@ impl SimWorld {
         box2d_rust::shape::create_polygon_shape(&mut self.world, id, &def, p);
     }
 }
+
+impl SimWorld {
+    pub fn hertz(&self) -> f32 {
+        self.hertz
+    }
+    pub fn dt(&self) -> f32 {
+        1. / self.hertz
+    }
+    pub fn set_hertz(&mut self, hz: f32) {
+        self.hertz = hz.clamp(5., 240.);
+    }
+    pub fn worker_count(&self) -> i32 {
+        box2d_rust::world::world_get_worker_count(&self.world)
+    }
+    pub fn set_worker_count(&mut self, n: i32) {
+        box2d_rust::world::world_set_worker_count(&mut self.world, n);
+    }
+    pub fn recycle_distance(&self) -> f32 {
+        box2d_rust::world::world_get_contact_recycle_distance(&self.world)
+    }
+    pub fn set_recycle_distance(&mut self, d: f32) {
+        box2d_rust::world::world_set_contact_recycle_distance(&mut self.world, d);
+    }
+    pub fn sleep_enabled(&self) -> bool {
+        box2d_rust::world::world_is_sleeping_enabled(&self.world)
+    }
+    pub fn continuous_enabled(&self) -> bool {
+        box2d_rust::world::world_is_continuous_enabled(&self.world)
+    }
+    pub fn bounce_iterations(&self) -> i32 {
+        box2d_rust::world::world_get_restitution_iterations(&self.world)
+    }
+    pub fn bounce_propagation(&self) -> bool {
+        box2d_rust::world::world_is_restitution_propagation_enabled(&self.world)
+    }
+    pub fn simd_width(&self) -> usize {
+        box2d_rust::world::world_get_simd_width(&self.world)
+    }
+    pub fn force_sse2(&mut self, enabled: bool) {
+        box2d_rust::world::world_enable_sse2_fallback(&mut self.world, enabled);
+    }
+}
+
+impl SimWorld {
+    /// Replace the scene without losing the user's solver settings.
+    pub fn rebuild_scene(&mut self, gravity: f32) {
+        let mut next = Self::new(gravity);
+        next.set_hertz(self.hertz());
+        next.set_worker_count(self.worker_count());
+        next.set_recycle_distance(self.recycle_distance());
+        next.set_sleeping(self.sleep_enabled());
+        next.set_warm_starting(self.is_warm_starting_enabled());
+        next.set_continuous_collision(self.continuous_enabled());
+        next.restitution_settings(self.bounce_iterations(), self.bounce_propagation());
+        if box2d_rust::core::get_simd_width() == 8 {
+            next.force_sse2(self.simd_width() == 4);
+        }
+        *self = next;
+    }
+}

@@ -411,6 +411,10 @@ pub fn replay_buffer(data: &[u8]) -> ReplayResult {
     let Some(header) = RecHeader::read(data) else {
         return result;
     };
+    if (header.version_major, header.version_minor) == (4, 1) {
+        return super::upstream::convert(data, header)
+            .map_or_else(ReplayResult::default, |bytes| replay_buffer(&bytes));
+    }
     if header.magic != super::REC_MAGIC
         || header.version_major != super::REC_VERSION_MAJOR
         || header.version_minor != super::REC_VERSION_MINOR

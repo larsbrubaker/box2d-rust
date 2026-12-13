@@ -1,4 +1,4 @@
-// Shape and chain op family (0x40-0x72): writers for the B2_REC hooks in
+// Shape and chain op family (0x40-0x73): writers for the B2_REC hooks in
 // the b2Shape_*/b2Chain_* API and their replay dispatchers. Create ops
 // append the returned id and replay asserts it, same as the body family.
 //
@@ -41,6 +41,7 @@ pub const OP_CREATE_CHAIN: u8 = 0x70;
 pub const OP_DESTROY_CHAIN: u8 = 0x71;
 pub const OP_CHAIN_SET_SURFACE_MATERIAL: u8 = 0x72;
 
+pub const OP_CHAIN_SET_ALL_SURFACE_MATERIALS: u8 = 0x73;
 const OP_BUOYANCY: u8 = 0x60;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_buoyancy(
@@ -475,6 +476,12 @@ pub(crate) fn dispatch_shape_op(opcode: u8, r: &mut SnapReader, world: &mut Worl
         OP_DESTROY_CHAIN => {
             let chain = ChainId::load(r.r_u64());
             destroy_chain(world, chain);
+            Some(true)
+        }
+        OP_CHAIN_SET_ALL_SURFACE_MATERIALS => {
+            let chain = ChainId::load(r.r_u64());
+            let material = r_material(r);
+            chain_set_all_surface_materials(world, chain, material);
             Some(true)
         }
         OP_CHAIN_SET_SURFACE_MATERIAL => {

@@ -189,7 +189,7 @@ impl Controls for Churn {
                 }
             }
             create += start.elapsed().as_secs_f64() * 1000.;
-            s.step(1. / 60., 4);
+            s.step(s.dt(), 4);
         }
         let us = 1000. / (iterations * self.ids.len()) as f64;
         self.summary = format!(

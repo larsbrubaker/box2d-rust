@@ -141,8 +141,8 @@ impl Bodies {
                 points.clear();
                 lines.push([x + 0.5 * r.s, y - 0.5 * r.c, x - 0.5 * r.s, y + 0.5 * r.c]);
                 points.push([x, y]);
-                s.set_target_transform(0, x, y, 2. * t, DT, true);
-                self.time += DT;
+                s.set_target_transform(0, x, y, 2. * t, s.dt(), true);
+                self.time += s.dt();
             }
             _ => {}
         }

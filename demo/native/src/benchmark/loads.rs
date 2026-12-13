@@ -245,7 +245,7 @@ impl Pusher {
 }
 impl Controls for Pusher {
     fn before_step(&mut self, s: &mut SimWorld, _: [bool; 4], frame: u64, _: &mut Vec<[f32; 4]>) {
-        let dt = 1. / 60.;
+        let dt = s.dt();
         let cs = compute_cos_sin(0.2 * (dt * frame as f32));
         s.set_target_transform(self.0, 60. * cs.sine, 0., 0., dt, true);
     }

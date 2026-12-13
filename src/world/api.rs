@@ -712,3 +712,8 @@ pub fn world_get_contact_tuning(world: &World) -> (f32, f32, f32) {
         world.contact_speed,
     )
 }
+
+/// Width selected for this world's contact batches.
+pub fn world_get_simd_width(world: &World) -> usize {
+    world.simd_width
+}

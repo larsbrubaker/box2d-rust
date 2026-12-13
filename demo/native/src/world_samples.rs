@@ -1,5 +1,5 @@
 //! Sample controls for the large-world tests.
-use super::{samples::Controls, SimWorld, DT};
+use super::{samples::Controls, SimWorld};
 pub const CYCLES: usize = if cfg!(debug_assertions) { 10 } else { 600 };
 pub struct Tiles {
     ground: Vec<usize>,
@@ -126,7 +126,7 @@ impl Controls for Tiles {
         lines: &mut Vec<[f32; 4]>,
     ) {
         let span = CYCLES as f32 * 20.;
-        self.x = (self.x + self.speed * DT).clamp(-span, span);
+        self.x = (self.x + self.speed * s.dt()).clamp(-span, span);
         lines.clear();
         if self.explode {
             if frame % 2 == 1 {

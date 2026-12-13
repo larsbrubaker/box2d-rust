@@ -1,5 +1,5 @@
 //! Live launch controls from sample_continuous.cpp.
-use super::{samples::Controls, SimWorld, DT};
+use super::{samples::Controls, SimWorld};
 use std::f32::consts::{FRAC_1_SQRT_2 as M, FRAC_PI_2, SQRT_2};
 const SHAPES: [&str; 3] = ["Circle", "Capsule", "Box"];
 pub struct DropTest {
@@ -193,7 +193,7 @@ impl Controls for DropTest {
             let v = s.get_linear_velocity(self.id);
             *info = format!(
                 "Motion {:.3} m    Fast {:.3} m    Overlap {:.4} m",
-                DT * (v[0] * v[0] + v[1] * v[1]).sqrt(),
+                s.dt() * (v[0] * v[0] + v[1] * v[1]).sqrt(),
                 self.safety * 0.5,
                 self.overlap
             );
@@ -355,8 +355,8 @@ impl Controls for BounceHumans {
         s.set_gravity(10. * x, 10. * y);
         lines.clear();
         lines.push([0., 0., 3. * x, 3. * y]);
-        self.time += DT;
-        self.countdown -= DT;
+        self.time += s.dt();
+        self.countdown -= s.dt();
     }
     fn controls(&self, _: &SimWorld) -> Vec<(String, bool)> {
         vec![]

@@ -195,7 +195,7 @@ impl Controls for Rolling {
         let Some(lift) = self.0.take() else {
             return;
         };
-        *s = SimWorld::new(-10.);
+        s.rebuild_scene(-10.);
         Self::build(s, lift);
     }
 }
@@ -298,7 +298,7 @@ impl Controls for Blast {
         true
     }
     fn before_step(&mut self, s: &mut SimWorld, _: [bool; 4], _: u64, _: &mut Vec<[f32; 4]>) {
-        self.angle += 60. * PI / 180. / 60.;
+        self.angle += 60. * PI / 180. / s.hertz();
         if self.angle > PI {
             self.angle -= TAU;
         }

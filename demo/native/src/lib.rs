@@ -17,6 +17,7 @@ mod restitution;
 mod robustness;
 mod samples;
 mod shapes;
+mod solver_controls;
 mod stacking;
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,7 @@ enum Theme {
     Dark,
 }
 const SPEED: [f32; 5] = [0.25, 0.5, 1., 2., 4.];
+#[cfg(test)]
 const DT: f32 = 1. / 60.;
 #[derive(Clone, Copy)]
 enum Action {
@@ -89,7 +91,8 @@ enum Action {
     Export,
     #[cfg(not(target_arch = "wasm32"))]
     Workers,
-    Substeps,
+    SolverPanel,
+    Solver(solver_controls::Setting),
     Gravity,
     Checkpoint,
     Restore,
@@ -133,13 +136,16 @@ struct Studio {
     contacts: bool,
     speed: usize,
     substeps: i32,
+    solver_panel: bool,
+    solver_drag: Option<solver_controls::Setting>,
     gravity: bool,
     last: Option<Instant>,
     time: f32,
     steps: u64,
     fps: f32,
     keys: [bool; 4],
-    checkpoint: Option<(Vec<u8>, u64)>,
+    checkpoint: Option<(Vec<u8>, u64, f64)>,
+    elapsed: f64,
 }
 impl Studio {
     fn sync_theme(&mut self) {
@@ -172,6 +178,8 @@ impl Studio {
         SCENES[self.group][self.scene].0
     }
     fn load(&mut self, g: usize, i: usize) {
+        self.solver_panel = false;
+        self.solver_drag = None;
         self.recording = false;
         self.scrubbing = false;
         self.reset_inspector();
@@ -190,6 +198,7 @@ impl Studio {
         self.home = self.sample.home;
         self.camera = self.home;
         self.steps = 0;
+        self.elapsed = 0.;
         self.time = 0.;
         self.last = None;
         self.pan = false;
@@ -238,6 +247,9 @@ impl Studio {
             c.camera(&self.sample.sim, &mut self.camera);
         }
         self.sample.advance(self.keys, self.steps, self.substeps);
+        if self.name() == "Sensor Hits" && self.keys[3] {
+            self.act(Action::Body(1));
+        }
         if matches!(self.name(), "Far Pyramid" | "Far Ragdolls") {
             let prefix = if self.name() == "Far Ragdolls" {
                 "25 ragdolls"
@@ -264,17 +276,24 @@ impl Studio {
                 if self.looping {
                     player.restart();
                     self.steps = 0;
+                    self.elapsed = 0.;
                 } else {
                     self.paused = true;
                 }
             }
         } else {
+            let previous = self.steps;
             self.steps += 1;
             if let Some((step, failed)) = self.sample.controls.as_ref().and_then(|c| c.run_state())
             {
                 self.steps = step;
                 self.paused |= failed;
             }
+            if self.steps < previous {
+                self.elapsed = 0.;
+            }
+            self.elapsed +=
+                self.steps.saturating_sub(previous) as f64 * self.sample.sim.dt() as f64;
             if self.recording
                 && self
                     .sample
@@ -292,7 +311,7 @@ impl Studio {
             .as_ref()
             .map(|p| p.metadata().time_step)
             .filter(|v| v.is_finite() && *v >= 0.0001)
-            .unwrap_or(DT)
+            .unwrap_or_else(|| self.sample.sim.dt())
     }
     fn tick(&mut self) {
         if self.indexing.is_some() {
@@ -336,6 +355,7 @@ impl Studio {
             } else {
                 e.build(name, &mut self.sample.sim, &mut self.sample.lines);
                 self.steps = 0;
+                self.elapsed = 0.;
                 self.gravity = true;
                 self.time = 0.;
             }
@@ -485,6 +505,9 @@ impl Widget for Studio {
                         t.tune(i, ((pos.x - self.bounds.width + 202.) / 182.) as f32);
                     }
                 }
+                if let Some(key) = self.solver_drag {
+                    self.change_solver(key, pos.x);
+                }
                 if let Some(i) = self.body_drag {
                     self.mouse = *pos;
                     self.act(Action::Body(i));
@@ -526,6 +549,7 @@ impl Widget for Studio {
                 self.adjust = None;
                 self.tuning = None;
                 self.policy_drag = None;
+                self.solver_drag = None;
                 self.body_drag = None;
                 self.tree_drag = None;
                 self.joint_drag = None;
@@ -599,7 +623,7 @@ impl Widget for Studio {
                         };
                         self.act(Action::Body(i));
                     }
-                    'b' if down && self.name() == "Sensor Hits" => self.act(Action::Body(1)),
+                    'b' if self.name() == "Sensor Hits" => self.keys[3] = down,
                     'b' if down && self.name() == "Vertical Stack" => self.act(Action::Body(5)),
                     key @ ('a' | 'b' | 'g') if self.name() == "Convex Hull" => {
                         if down {
@@ -621,11 +645,11 @@ impl Widget for Studio {
                     }
                     'a' => self.keys[0] = down,
                     'd' => self.keys[1] = down,
-                    'w' => self.keys[2] = down,
+                    'w' if self.name() == "Contact" => self.keys[2] = down,
                     's' if matches!(self.name(), "Driving" | "Tiles" | "Contact") => {
                         self.keys[3] = down
                     }
-                    'l' if !matches!(self.name(), "Driving" | "Tiles" | "Contact") => {
+                    'l' if matches!(self.name(), "Locked Joints" | "Motion Lock Joint") => {
                         self.keys[3] = down
                     }
                     _ if !down => {}

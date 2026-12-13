@@ -133,7 +133,7 @@ impl Experiment {
         lines.clear();
         let weightless =
             name == "Box Restitution" || (name == "Circle Stack Restitution" && !self.gravity);
-        *s = SimWorld::new(if weightless { 0. } else { -10. });
+        s.rebuild_scene(if weightless { 0. } else { -10. });
         s.restitution_settings(self.iterations, self.propagate);
         match name {
             "Varying" | "Circle Restitution" => {
@@ -215,7 +215,7 @@ impl Experiment {
                 let floor = s.add_body(0., -1., 0., 0);
                 s.attach_box(floor, 40., 1., 0., 0., 0., 1., 0., 0.);
                 let b = if name == "Box Restitution" {
-                    let b = s.add_body(0., 0.25 + 2.5 * DT, 0., 2);
+                    let b = s.add_body(0., 0.25 + 2.5 * s.dt(), 0., 2);
                     s.attach_box(b, 1., 0.25, 0., 0., 0., 1., 0., self.bounce);
                     s.set_angular_velocity(b, self.spin);
                     b
@@ -225,7 +225,7 @@ impl Experiment {
                         s.enable_body_sleep(b, false);
                         s.attach_circle(b, 0., 0., 0.5, 1., 0., 0.);
                     }
-                    let b = s.add_body(0., 0.5 + self.stack as f32 + 2.5 * DT, 0., 2);
+                    let b = s.add_body(0., 0.5 + self.stack as f32 + 2.5 * s.dt(), 0., 2);
                     s.attach_circle(b, 0., 0., 0.5, 1., 0., self.bounce);
                     b
                 };

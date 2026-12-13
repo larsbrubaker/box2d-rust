@@ -1,5 +1,5 @@
 use super::{fraction, Controls, SimWorld};
-use crate::DT;
+
 use std::f32::consts::{PI, TAU};
 
 enum Item {
@@ -99,7 +99,7 @@ impl Controls for Funnel {
                 self.remove(s, i);
             }
         }
-        self.wait -= DT;
+        self.wait -= s.dt();
         if self.wait < 0. {
             self.wait += 0.5;
             self.spawn(s);
@@ -212,7 +212,7 @@ impl Controls for Debris {
             }
             s.apply_mass_from_shapes(1);
         }
-        self.wait -= DT;
+        self.wait -= s.dt();
         if self.wait < 0. {
             self.spawn(s);
             self.wait += 0.5;

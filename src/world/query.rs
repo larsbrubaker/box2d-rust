@@ -25,7 +25,7 @@ use crate::distance::{shape_distance, DistanceInput, ShapeProxy, SimplexCache};
 use crate::dynamic_tree::{BoxCastInput, TreeStats};
 use crate::id::ShapeId;
 use crate::math_functions::{
-    is_normalized, is_valid_aabb, is_valid_position, is_valid_vec2, make_aabb, offset_pos, sub_pos,
+    is_normalized, is_valid_aabb, is_valid_position, is_valid_vec2, make_aabb, offset_pos,
     to_relative_transform, to_vec2, Aabb, Pos, Vec2,
 };
 use crate::recording::{
@@ -243,19 +243,16 @@ fn cast_ray_impl(
                 let body = &world.bodies[shape.body_id as usize];
                 let xf = get_body_transform_quick(world, body);
 
-                // Re-center on the body so the per-shape cast stays in float
-                // precision far from the origin. The tree traversal already
-                // used the truncated origin in input. Here we re-difference in
-                // full precision against the body position.
-                let base = xf.p;
-                let transform = to_relative_transform(xf, base);
+                // Preserve the reference operation order at the last bit:
+                // the result is a displacement from the ray origin.
+                let transform = to_relative_transform(xf, origin);
                 let mut local_input = *tree_input;
-                local_input.origin = sub_pos(origin, base);
+                local_input.origin = Vec2::default();
                 let output: CastOutput = ray_cast_shape(&local_input, shape, transform);
 
                 if output.hit {
                     let id = query_shape_id(world, shape);
-                    let point = offset_pos(base, output.point);
+                    let point = offset_pos(origin, output.point);
                     let user_fraction = fcn(id, point, output.normal, output.fraction);
 
                     // The user may return -1 to skip this shape

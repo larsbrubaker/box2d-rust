@@ -157,7 +157,7 @@ impl Controls for Tank {
     }
     fn before_step(&mut self, s: &mut SimWorld, _: [bool; 4], frame: u64, _: &mut Vec<[f32; 4]>) {
         let [level, density, current, linear, angular] = self.params;
-        let wave = compute_cos_sin(0.5 * (frame as f32 / 60.));
+        let wave = compute_cos_sin(0.5 * (frame as f32 / s.hertz()));
         let tilt = compute_cos_sin(if self.bench { 0.04 * wave.sine } else { 0. });
         self.slope = -tilt.sine / tilt.cosine;
         s.buoyancy_plane(

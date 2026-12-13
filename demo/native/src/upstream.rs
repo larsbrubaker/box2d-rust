@@ -62,3 +62,64 @@ fn upstream_trajectories() {
     assert!(fixtures.is_empty());
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+// Hold each key for eight frames, then coast for eight. Dispatch through
+// Studio so the comparison includes both key callbacks and held-key polling.
+#[test]
+fn upstream_keyboard() {
+    let mut errors = vec![];
+    let mut cases = BTreeMap::new();
+    let overrides = if cfg!(debug_assertions) {
+        ""
+    } else {
+        include_str!("input_release.txt")
+    };
+    for row in include_str!("input.txt").lines().chain(overrides.lines()) {
+        let mut words = row.splitn(3, ' ');
+        let state = words.next().unwrap();
+        let counts = words.next().unwrap();
+        cases.insert(words.next().unwrap(), (state, counts));
+    }
+    assert_eq!(cases.len(), 15);
+    for (name, (state, counts)) in cases {
+        let (group, scene) = name.split_once('/').unwrap();
+        let g = GROUPS.iter().position(|&n| n == group).unwrap();
+        let i = SCENES[g].iter().position(|n| n.0 == scene).unwrap();
+        let mut a = Studio::default();
+        a.load(g, i);
+        let mut h = 14695981039346656037;
+        let mut c = h;
+        let mut check = |a: &Studio| {
+            h = fold(
+                h,
+                u64::from_str_radix(&a.sample.sim.state_hash(), 16).unwrap(),
+            );
+            for n in a.sample.sim.simulation_counts() {
+                c = fold(c, n as u64);
+            }
+        };
+        check(&a);
+        for ch in "ad wslbf1234cs\0".chars() {
+            if ch != '\0' {
+                a.on_event(&Event::KeyDown {
+                    key: Key::Char(ch),
+                    modifiers: Default::default(),
+                });
+            }
+            for _ in 0..8 {
+                a.advance();
+                check(&a);
+            }
+            if ch != '\0' {
+                a.on_event(&Event::KeyUp {
+                    key: Key::Char(ch),
+                    modifiers: Default::default(),
+                });
+            }
+        }
+        if format!("{h:016x}") != state || format!("{c:016x}") != counts {
+            errors.push(name);
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+}

@@ -149,6 +149,9 @@ impl RecPlayer {
 
         // Validate the header before copying anything
         let header = RecHeader::read(data)?;
+        if (header.version_major, header.version_minor) == (4, 1) {
+            return Self::create(&super::upstream::convert(data, header)?);
+        }
         if header.magic != super::REC_MAGIC
             || header.version_major != super::REC_VERSION_MAJOR
             || header.version_minor != super::REC_VERSION_MINOR

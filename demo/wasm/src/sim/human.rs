@@ -25,7 +25,7 @@ use box2d_rust::shape::{
     shape_set_capsule, shape_set_polygon,
 };
 use box2d_rust::types::default_revolute_joint_def;
-use std::sync::atomic::{AtomicU32, Ordering};
+
 use wasm_bindgen::prelude::*;
 
 /// C `BoneId` (`human.h:8-22`)
@@ -45,19 +45,18 @@ pub(crate) const BONE_COUNT: usize = 11;
 
 /// C `RAND_SEED` / `g_randomSeed` (`shared/utils.h`)
 pub(crate) const RAND_LIMIT: u32 = 32767;
-static G_RANDOM_SEED: AtomicU32 = AtomicU32::new(12345);
 
-pub(crate) fn random_int() -> i32 {
-    let mut x = G_RANDOM_SEED.load(Ordering::Relaxed);
+fn random_int(seed: &mut u32) -> i32 {
+    let mut x = *seed;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
-    G_RANDOM_SEED.store(x, Ordering::Relaxed);
+    *seed = x;
     (x % (RAND_LIMIT + 1)) as i32
 }
 
-pub(crate) fn random_float_range(lo: f32, hi: f32) -> f32 {
-    let r = (random_int() as u32 & RAND_LIMIT) as f32 / RAND_LIMIT as f32;
+fn random_float_range(seed: &mut u32, lo: f32, hi: f32) -> f32 {
+    let r = (random_int(seed) as u32 & RAND_LIMIT) as f32 / RAND_LIMIT as f32;
     (hi - lo) * r + lo
 }
 
@@ -237,7 +236,7 @@ impl SimWorld {
         if index >= self.humans.len() || !self.humans[index].is_spawned {
             return;
         }
-        let impulse = random_float_range(-magnitude, magnitude);
+        let impulse = random_float_range(&mut self.human_seed, -magnitude, magnitude);
         let torso = self.humans[index].bones[BONE_TORSO].body_id;
         body_apply_angular_impulse(&mut self.world, torso, impulse, true);
     }

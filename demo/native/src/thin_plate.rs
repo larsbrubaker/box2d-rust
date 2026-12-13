@@ -111,7 +111,7 @@ impl Controls for Plates {
             let p = s.body_world_point(*id, 0., 0.);
             points.push([p[0], p[1]]);
         }
-        *info=format!("Crossings   polygon {}/{}    chain {}/{}    thickness 0.025 m    travel {:.3} m/substep",self.counts[0],self.shots,self.counts[1],self.shots,self.speed*super::DT/substeps as f32);
+        *info=format!("Crossings   polygon {}/{}    chain {}/{}    thickness 0.025 m    travel {:.3} m/substep",self.counts[0],self.shots,self.counts[1],self.shots,self.speed*s.dt()/substeps as f32);
     }
     fn point_color(&self, i: usize) -> u32 {
         if self.crossed[i] {

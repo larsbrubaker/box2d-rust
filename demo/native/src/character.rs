@@ -24,10 +24,10 @@ impl Geometric {
             112.,
             4. * (self.time + std::f32::consts::PI).cos() + 10.,
             0.,
-            DT,
+            s.dt(),
             true,
         );
-        self.time += DT;
+        self.time += s.dt();
     }
     pub fn update(
         &mut self,
@@ -38,7 +38,7 @@ impl Geometric {
         points: &mut Vec<[f32; 2]>,
         info: &mut String,
     ) -> [f32; 2] {
-        let p = s.mover_update(DT, axis, jump);
+        let p = s.mover_update(s.dt(), axis, jump);
         self.grounded = p[4] != 0.;
         let (x, y) = (p[0], p[1]);
         lines.clear();
