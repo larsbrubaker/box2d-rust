@@ -23,6 +23,7 @@
 mod insert;
 mod query;
 mod rebuild;
+mod refit;
 mod validate;
 
 use crate::core::NULL_INDEX;

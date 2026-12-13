@@ -1,12 +1,19 @@
+mod actions;
+mod bodies;
 mod catalog;
+mod character;
 mod collision;
+mod determinism;
 mod joint_controls;
 mod playback;
 mod recipe;
 mod restitution;
+mod robustness;
 mod samples;
+mod stacking;
 #[cfg(test)]
 mod tests;
+mod thin_plate;
 mod tree;
 mod view;
 use agg_gui::{
@@ -55,6 +62,7 @@ enum Action {
     Mover(usize),
     WorldQuery(usize),
     Query(usize),
+    Body(usize),
     Tree(usize),
     Joint(joint_controls::Field),
     Record,
@@ -70,6 +78,8 @@ enum Action {
     Gravity,
     Checkpoint,
     Restore,
+    PickFrame(usize),
+    RollBack,
 }
 #[derive(Default)]
 struct Studio {
@@ -93,6 +103,7 @@ struct Studio {
     recording: bool,
     looping: bool,
     scrubbing: bool,
+    body_drag: Option<usize>,
     tree_drag: Option<usize>,
     joint_drag: Option<(joint_controls::Field, f64)>,
     policy_drag: Option<(bool, f64)>,
@@ -147,6 +158,7 @@ impl Studio {
         self.outline = 0;
         self.adjust = None;
         self.tuning = None;
+        self.body_drag = None;
         self.tree_drag = None;
         self.joint_drag = None;
         self.sample.replay = None;
@@ -155,9 +167,11 @@ impl Studio {
         self.scroll = i.saturating_sub(self.rows() / 2);
         self.browse = false;
         self.sample = samples::Sample::new(g, i);
-        if self.name() == "Desk Lamp" {
-            self.substeps = 8;
-        }
+        self.substeps = match self.name() {
+            "Desk Lamp" => 8,
+            "Cart" => 12,
+            _ => 4,
+        };
         self.home = self.sample.home;
         self.camera = self.home;
         self.steps = 0;
@@ -209,6 +223,9 @@ impl Studio {
         if self.name() == "Driving" {
             self.camera[0] = self.sample.sim.body_world_point(27, 0., 0.)[0] as f64;
         }
+        if self.sample.geometric.as_ref().is_some_and(|m| m.follow) {
+            self.camera[0] = self.sample.mover.unwrap()[0] as f64;
+        }
         if self.sample.dynamic.as_ref().is_some_and(|m| m.follow) {
             self.camera[0] = self.sample.sim.body_world_center(1)[0] as f64;
         }
@@ -224,6 +241,15 @@ impl Studio {
             }
         } else {
             self.steps += 1;
+            if self.recording
+                && self
+                    .sample
+                    .hinges
+                    .as_ref()
+                    .is_some_and(|h| h.result.is_some())
+            {
+                self.toggle_recording();
+            }
         }
     }
     fn step_duration(&self) -> f32 {
@@ -274,203 +300,6 @@ impl Studio {
                 self.steps = 0;
                 self.gravity = true;
                 self.time = 0.;
-            }
-        }
-    }
-    fn act(&mut self, a: Action) {
-        match a {
-            Action::Theme(t) => {
-                self.theme = t;
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(w) = self.window.upgrade() {
-                    w.set_theme(t)
-                }
-                self.sync_theme();
-            }
-            Action::Browse => {
-                self.browse = !self.browse;
-                self.scroll = 0;
-            }
-            Action::Group(g) => self.load(g, 0),
-            Action::Select(i) => self.load(self.group, i),
-            Action::Page(n) => {
-                self.scroll = self
-                    .scroll
-                    .saturating_add_signed(n)
-                    .min(self.count().saturating_sub(self.rows()))
-            }
-            Action::WorldQuery(i) => {
-                if let Some(q) = &mut self.sample.world_query {
-                    q.act(
-                        &mut self.sample.sim,
-                        i,
-                        ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32,
-                    );
-                }
-            }
-            Action::Query(i) => {
-                if let Some(q) = &mut self.sample.query {
-                    q.adjust(i, ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32);
-                }
-            }
-            Action::Tree(i) => {
-                self.tree_drag = Some(i);
-                if let Some(t) = &mut self.sample.tree {
-                    t.tune(i, ((self.mouse.x - self.bounds.width + 202.) / 182.) as f32);
-                }
-            }
-            Action::Joint(key) => {
-                if let Some(panel) = &mut self.sample.joint_panel {
-                    let x = self.bounds.width - 202.;
-                    if panel.change(
-                        &mut self.sample.sim,
-                        key,
-                        ((self.mouse.x - x) / 182.) as f32,
-                    ) {
-                        self.joint_drag = Some((key, x));
-                    }
-                    self.checkpoint = None;
-                }
-            }
-            Action::Mover(i) => {
-                if let Some((r, _)) = self.buttons.iter().find(|(r, _)| r.contains(self.mouse)) {
-                    let x = r.x;
-                    if let Some(m) = &mut self.sample.dynamic {
-                        m.tune(&mut self.sample.sim, i, ((self.mouse.x - x) / 148.) as f32);
-                    }
-                    if i < 10 {
-                        self.tuning = Some((i, x));
-                    }
-                }
-            }
-            Action::Experiment(k) => {
-                if let Some((r, _)) = self.buttons.iter().find(|(r, _)| r.contains(self.mouse)) {
-                    let x = r.x;
-                    self.adjust_experiment(k, x);
-                    if !matches!(
-                        k,
-                        restitution::Setting::Gravity
-                            | restitution::Setting::Shape
-                            | restitution::Setting::Propagation
-                    ) {
-                        self.adjust = Some((k, x));
-                    }
-                }
-            }
-            Action::Record => self.toggle_recording(),
-            Action::Policy(budget) => {
-                let x = if budget { 786. } else { 681. };
-                self.policy_drag = Some((budget, x));
-                self.adjust_policy(budget, x, self.mouse.x);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Action::Workers => {
-                if let Some(p) = &mut self.sample.replay {
-                    let f = ((self.mouse.x - 249.) / 116.).clamp(0., 1.);
-                    p.set_workers((32. * f).round() as i32);
-                }
-            }
-            Action::Export => {
-                if let Some(r) = &self.sample.replay {
-                    self.sample.info =
-                        playback::save(r.recording_bytes()).unwrap_or_else(|| "Save failed".into());
-                }
-            }
-            Action::Loop => self.looping = !self.looping,
-            Action::Seek(target) => self.seek(target),
-            Action::Outline(d) => self.outline = self.outline.saturating_add_signed(d),
-            Action::Inspect([kind, b, s, q]) => {
-                if let Some(r) = &mut self.sample.replay {
-                    r.set_selection(kind, b, s, q);
-                }
-            }
-            Action::Play => {
-                if self.paused && self.sample.replay.as_ref().is_some_and(|r| r.is_at_end()) {
-                    self.seek(0);
-                }
-                self.paused = !self.paused;
-            }
-            Action::Step => {
-                self.paused = true;
-                self.advance();
-            }
-            Action::Reset if self.sample.replay.is_some() => self.seek(0),
-            Action::Reset if self.sample.experiment.is_some() && !self.recording => {
-                let name = self.name();
-                self.sample.experiment.as_mut().unwrap().build(
-                    name,
-                    &mut self.sample.sim,
-                    &mut self.sample.lines,
-                );
-                self.steps = 0;
-                self.gravity = true;
-                self.time = 0.;
-            }
-            Action::Reset => self.load(self.group, self.scene),
-            Action::Home => self.camera = self.home,
-            Action::Speed(i) => self.speed = i,
-            Action::Grid => self.grid = !self.grid,
-            Action::Contacts => self.contacts = !self.contacts,
-            Action::Zoom(f) => {
-                let r = self.viewport();
-                self.zoom(
-                    Point {
-                        x: r.x + r.width / 2.,
-                        y: r.y + r.height / 2.,
-                    },
-                    f,
-                )
-            }
-            Action::Lock(i) => self.sample.toggle_lock(i),
-            Action::Water(i) => {
-                let v = &mut self.sample.water[i];
-                *v += 1.;
-                if *v > [12., 5., 5.][i] {
-                    *v = [0., 0., -5.][i];
-                }
-                self.sample.wake = true;
-            }
-            Action::Chain => self.sample.chain_outline(!self.sample.merged),
-            Action::Spawn => {
-                self.checkpoint = None;
-                self.sample.sim.add_bouncy_ball(
-                    self.camera[0] as f32,
-                    (self.camera[1] + self.camera[2] * 0.6) as f32,
-                    (self.camera[2] * 0.05) as f32,
-                    0.65,
-                );
-            }
-            Action::Substeps => {
-                self.substeps = if self.substeps >= 8 {
-                    1
-                } else {
-                    self.substeps * 2
-                }
-            }
-            Action::Gravity => {
-                self.gravity = !self.gravity;
-                self.sample.sim.set_gravity(
-                    0.,
-                    if self.gravity {
-                        self.sample.gravity
-                    } else {
-                        0.
-                    },
-                );
-            }
-            Action::Checkpoint => {
-                self.sample.sim.mouse_up();
-                self.checkpoint = Some((self.sample.sim.snapshot(), self.steps));
-            }
-            Action::Restore => {
-                if let Some((image, step)) = &self.checkpoint {
-                    self.sample.sim.mouse_up();
-                    if self.sample.sim.restore(image) {
-                        self.steps = *step;
-                        self.paused = true;
-                        self.time = 0.;
-                    }
-                }
             }
         }
     }
@@ -602,6 +431,10 @@ impl Widget for Studio {
                         t.tune(i, ((pos.x - self.bounds.width + 202.) / 182.) as f32);
                     }
                 }
+                if let Some(i) = self.body_drag {
+                    self.mouse = *pos;
+                    self.act(Action::Body(i));
+                }
                 if let Some((key, x)) = self.joint_drag {
                     if let Some(panel) = &mut self.sample.joint_panel {
                         panel.change(&mut self.sample.sim, key, ((pos.x - x) / 182.) as f32);
@@ -609,9 +442,7 @@ impl Widget for Studio {
                 } else if let Some((budget, x)) = self.policy_drag {
                     self.adjust_policy(budget, x, pos.x);
                 } else if let Some((i, x)) = self.tuning {
-                    if let Some(m) = &mut self.sample.dynamic {
-                        m.tune(&mut self.sample.sim, i, ((pos.x - x) / 148.) as f32);
-                    }
+                    self.sample.tune_character(i, ((pos.x - x) / 148.) as f32);
                 } else if let Some((key, x)) = self.adjust {
                     self.mouse = *pos;
                     self.adjust_experiment(key, x);
@@ -637,6 +468,7 @@ impl Widget for Studio {
                 self.adjust = None;
                 self.tuning = None;
                 self.policy_drag = None;
+                self.body_drag = None;
                 self.tree_drag = None;
                 self.joint_drag = None;
                 if let Some(t) = &mut self.sample.tree {
@@ -688,6 +520,7 @@ impl Widget for Studio {
                     1.
                 };
                 match k.to_ascii_lowercase() {
+                    'b' if self.name() == "Vertical Stack" => self.act(Action::Body(5)),
                     key @ ('a' | 'b' | 'g') if self.name() == "Convex Hull" => {
                         if down {
                             box2d_wasm::geometry_hull_key(key.to_ascii_uppercase() as u32);
@@ -703,7 +536,9 @@ impl Widget for Studio {
                                 .walker_key(&mut self.sample.sim, key);
                         }
                     }
-                    ' ' if self.sample.dynamic.is_some() => self.keys[2] = down,
+                    ' ' if self.sample.dynamic.is_some() || self.sample.geometric.is_some() => {
+                        self.keys[2] = down
+                    }
                     'a' => self.keys[0] = down,
                     'd' => self.keys[1] = down,
                     'w' => self.keys[2] = down,

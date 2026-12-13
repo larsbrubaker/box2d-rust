@@ -305,3 +305,56 @@ fn parallel_joint_colors_match_serial() {
         );
     }
 }
+
+#[test]
+fn sensor_workers_publish_in_id_order() {
+    use crate::world::world_get_sensor_events;
+    let build = |workers| {
+        let mut def = default_world_def();
+        def.worker_count = workers;
+        let mut w = World::new(&def);
+        let mut sensor = default_shape_def();
+        sensor.enable_sensor_events = true;
+        sensor.is_sensor = true;
+        let mut visitor = default_shape_def();
+        visitor.enable_sensor_events = true;
+        let mut ids = vec![];
+        for i in 0..257 {
+            let mut bd = default_body_def();
+            bd.position = to_pos(Vec2 {
+                x: i as f32 * 4.,
+                y: 0.,
+            });
+            let a = create_body(&mut w, &bd);
+            create_polygon_shape(&mut w, a, &sensor, &make_square(1.));
+            bd.type_ = BodyType::Kinematic;
+            let b = create_body(&mut w, &bd);
+            create_polygon_shape(&mut w, b, &visitor, &make_square(0.25));
+            ids.push(b);
+        }
+        (w, ids)
+    };
+    let (mut serial, a) = build(1);
+    let (mut parallel, b) = build(4);
+    for i in 0..3 {
+        for (w, ids) in [(&mut serial, &a), (&mut parallel, &b)] {
+            if i == 1 {
+                for &id in ids.iter().step_by(2) {
+                    crate::body::body_set_linear_velocity(w, id, Vec2 { x: 0., y: 100. });
+                }
+            }
+            world_step(w, 1. / 60., 1);
+        }
+        let s = world_get_sensor_events(&serial);
+        let p = world_get_sensor_events(&parallel);
+        assert_eq!(s.begin_events, p.begin_events);
+        assert_eq!(s.end_events, p.end_events);
+        if i == 0 {
+            assert_eq!(p.begin_events.len(), 257);
+        }
+        if i == 1 {
+            assert_eq!(p.end_events.len(), 129);
+        }
+        assert!(parallel.task_count > 1);
+    }
+}

@@ -1,6 +1,24 @@
 use super::*;
 use crate::tree::TreePanel;
+pub trait Controls {
+    fn controls(&self, s: &SimWorld) -> Vec<(String, bool)>;
+    fn adjust(&mut self, s: &mut SimWorld, i: usize, t: f32) -> bool;
+    fn after_step(
+        &mut self,
+        _s: &mut SimWorld,
+        _substeps: i32,
+        _info: &mut String,
+        _points: &mut Vec<[f32; 2]>,
+    ) {
+    }
+    fn point_color(&self, _i: usize) -> u32 {
+        0xe13964
+    }
+}
 pub struct Sample {
+    pub controls: Option<Box<dyn Controls>>,
+
+    pub hinges: Option<determinism::Hinges>,
     pub joint_panel: Option<joint_controls::Panel>,
     pub dynamic: Option<box2d_wasm::DynamicMover>,
     pub speed_scale: f32,
@@ -17,7 +35,9 @@ pub struct Sample {
     pub world_query: Option<collision::world::WorldQuery>,
     pub query: Option<collision::Query>,
     pub tree: Option<TreePanel>,
-    player: Option<usize>,
+    pub bodies: Option<bodies::Bodies>,
+    pub geometric: Option<character::Geometric>,
+    pub ghost: Option<box2d_wasm::Ghost>,
     pub water: [f32; 3],
     pub locks: [bool; 3],
     pub wake: bool,
@@ -44,7 +64,11 @@ impl Default for Sample {
             world_query: None,
             query: None,
             tree: None,
-            player: None,
+            controls: None,
+            bodies: None,
+            hinges: None,
+            geometric: None,
+            ghost: None,
             water: [6., 2., 0.],
             locks: [false, false, true],
             wake: true,
@@ -67,6 +91,12 @@ impl Sample {
         };
         let s = &mut a.sim;
         recipe::apply(s, data);
+        if group == "Determinism" {
+            a.hinges = Some(determinism::Hinges::new(s, name == "Rollback"));
+        }
+        if group == "Bodies" {
+            a.bodies = Some(bodies::Bodies::new(name));
+        }
         if group == "Joints" {
             a.joint_panel = joint_controls::Panel::new(name, s);
         }
@@ -133,25 +163,14 @@ impl Sample {
                 }
             }
             ("Character", "Geometric Mover") => {
-                a.home = [6., 5., 9.];
-                a.mover = Some([2., 8.]);
+                a.geometric = Some(character::Geometric::new());
+                a.mover = Some([0., 8.]);
             }
             ("Character", "Dynamic Mover") => {
                 a.dynamic = Some(box2d_wasm::DynamicMover::new(s));
             }
-            ("Character", _) => {
-                floor(s);
-                for k in 0..9 {
-                    let x = k as f32 * 2. - 6.;
-                    if name == "Ghost Culling" {
-                        s.add_segment(x, 1., x + 2., 1.);
-                    } else {
-                        s.add_static_box(x, k as f32 * 0.35, 1., 0.3);
-                    }
-                }
-                let id = s.add_capsule(-8., 3., 0.55, 0.35, 1., 1.5707964);
-                s.set_motion_locks(id, false, false, true);
-                a.player = Some(id);
+            ("Character", "Ghost Culling") => {
+                a.ghost = Some(box2d_wasm::Ghost::new(s));
             }
             ("Collision", "Dynamic Tree") => {
                 a.home = [500., 500., 525.];
@@ -217,10 +236,14 @@ impl Sample {
                 a.home = [0.5, 0., 7.5];
                 a.show_hull(box2d_wasm::geometry_hull_reset());
             }
-            ("Issues", "Bullet Thin Plate") => {
-                s.add_static_box(0., 5., 0.035, 4.);
-                s.add_bullet(-10., 5., 0.1, 180., 0.);
+            ("Robustness", "Cart" | "Overlap Recovery" | "Multiple Prismatic") => {
+                a.controls = Some(Box::new(robustness::Tuning::new(s, name)))
             }
+            ("Issues", "Bullet Thin Plate") => {
+                a.controls = Some(Box::new(thin_plate::Plates::new(s)))
+            }
+            ("Stacking", "Vertical Stack") => a.controls = Some(Box::new(stacking::Stack::new(s))),
+            ("Stacking", "Cliff") => a.controls = Some(Box::new(stacking::Cliff::new(s))),
             ("Joints", "Desk Lamp") => s.desk_lamp(),
             ("Joints", "Locked Joints") => {
                 let ground = s.add_body(0., 0., 0., 0);
@@ -365,17 +388,16 @@ impl Sample {
                 &mut self.lines,
             );
         }
-        if let Some(id) = self.player {
-            let v = s.get_linear_velocity(id);
-            s.set_linear_velocity(
-                id,
-                axis as f32 * 6.,
-                if keys[2] && v[1].abs() < 0.02 {
-                    8.
-                } else {
-                    v[1]
-                },
+        if let Some(m) = &mut self.geometric {
+            m.elevator(s);
+        }
+        if let Some(g) = &mut self.ghost {
+            let [x, y] = g.step(s, DT, substeps);
+            self.info = format!(
+                "Rejected {}     Horizontal velocity {x:.3} / {y:.3}",
+                g.rejected
             );
+            return;
         }
         if let Some(panel) = &mut self.joint_panel {
             panel.before_step(s, keys);
@@ -390,14 +412,6 @@ impl Sample {
             self.wake = false;
         }
         match (self.group, self.name) {
-            ("Bodies", "Kinematic") => s.set_target_transform(
-                0,
-                4. * time.cos(),
-                2. * (2. * time).sin(),
-                2. * time,
-                DT,
-                true,
-            ),
             ("Shapes", "Wind") => {
                 for i in 1..=10 {
                     s.apply_wind_to_body(
@@ -427,7 +441,16 @@ impl Sample {
                 _ => {}
             }
         }
+        if let Some(b) = &mut self.bodies {
+            b.before(s, &mut self.lines, &mut self.points);
+        }
         s.step(DT, substeps);
+        if let Some(c) = &mut self.controls {
+            c.after_step(s, substeps, &mut self.info, &mut self.points);
+        }
+        if let Some(b) = &mut self.bodies {
+            b.after(s, &mut self.lines, &mut self.info);
+        }
         if self.name == "User Constraint" {
             let [a, b] = s.user_constraint(DT, &mut self.lines);
             self.info = format!("Forces {a:.2}, {b:.2} N");
@@ -482,9 +505,15 @@ impl Sample {
                 s.body_world_center(5)[1] - 8.55
             );
         }
-        if self.mover.is_some() {
-            let p = s.mover_update(DT, axis as f32, keys[2]);
-            self.mover = Some([p[0], p[1]]);
+        if let Some(m) = &mut self.geometric {
+            self.mover = Some(m.update(
+                s,
+                axis as f32,
+                keys[2],
+                &mut self.lines,
+                &mut self.points,
+                &mut self.info,
+            ));
         }
         match (self.group, self.name) {
             ("Events", _) => {
@@ -528,7 +557,11 @@ impl Sample {
                     }
                 }
             }
-            ("Determinism", _) => self.info = s.state_hash(),
+            ("Determinism", _) => self
+                .hinges
+                .as_mut()
+                .unwrap()
+                .advance(s, frame, &mut self.info),
             _ => {}
         }
     }

@@ -33,6 +33,10 @@ interactive controls, and additional scene builders.
   F to toggle the walker's motor.
 - Dynamic Mover uses A and D, Space to jump, and Shift or Ctrl for speed.
 - Restitution experiments include instrumented energy and rebound tests.
+- Rollback captures frames every 20 steps until sleep. Choose a snapshot and
+  select Roll Back to compare the new sleep step and transform hash.
+- Vertical Stack supports shape and size changes and B to launch fast bodies.
+  Bullet Thin Plate compares crossing counts for polygon and chain surfaces.
 - Record and stop a simulation, then scrub the timeline or step with comma
   and period. Hold Shift to move five frames. Save writes a .b2rec file to
   Downloads on desktop or uses the browser download mechanism. Drop a Rust
@@ -43,7 +47,7 @@ interactive controls, and additional scene builders.
 ## Outstanding differences from upstream 1b7aa84
 
 - The Rust solver uses scoped workers for large batches. It lacks the full
-  upstream scheduler, including concurrent narrow phase and island splitting.
+  upstream scheduler, including concurrent island splitting.
   Dynamic tree optimizations and lifecycle validation still need comparison.
 - Replay accepts Rust seed snapshots. C recordings use native structure
   layouts. Viewer controls, query inspection and selection need further

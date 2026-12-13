@@ -496,11 +496,19 @@ fn worker_limit(requested: i32) -> i32 {
     }
 }
 
+/// Number of worker contexts available to the current world.
+pub fn world_get_worker_count(world: &World) -> i32 {
+    world.worker_count
+}
+
 /// Configure the native worker limit between steps. Browser builds run on
 /// the host thread. Worker scheduling is independent of recorded physics.
 pub fn world_set_worker_count(world: &mut World, requested: i32) {
     assert!(!world.locked);
     let count = worker_limit(requested);
+    if world.worker_count == count {
+        return;
+    }
     world
         .task_contexts
         .resize_with(count as usize, TaskContext::default);

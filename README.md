@@ -49,7 +49,8 @@ for the remaining engine and sample differences.
 | Large world mode (`double-precision` feature = `BOX2D_DOUBLE_PRECISION`) | ✅ | ✅ (test_large_world.c) |
 
 Worlds are owned Rust values. Native workers use scoped threads for broad-phase
-pair generation, integration and large colored contact and joint batches.
+pair generation, narrow-phase updates, sensor queries, integration and large
+colored contact and joint batches. Pre-solve callbacks stay on the calling thread.
 The caller can advance the phases with `world_begin_step` and
 `world_continue_step`. Browser builds run on the host thread. Contact kernels
 use SSE2, AVX2, NEON or WASM SIMD128 where available, with a portable fallback.

@@ -16,12 +16,12 @@
 // The range loops index two parallel arrays (constraints and graph colors).
 #![allow(clippy::needless_range_loop)]
 
-use super::integrate::{finalize_bodies, integrate_positions, integrate_velocities};
+use super::integrate::{finalize_bodies, for_chunks, integrate_positions, integrate_velocities};
 use super::wide_kernels::{
     parallel::{joints, Pass, Writes},
     prepare_contacts_wide, store_impulses_wide, wide_block_count, ContactConstraintWide,
 };
-use super::StepContext;
+use super::{StepContext, LANES};
 use crate::constraint_graph::OVERFLOW_INDEX;
 use crate::contact::contact_flags;
 use crate::contact_solver::{
@@ -45,14 +45,16 @@ const RELAX_ITERATIONS: i32 = 1;
 /// Prepare the joints of one graph color. The C prepare stage reads world
 /// data while writing the sim, so the sims are copied out and back.
 fn prepare_color_joints(world: &mut World, color_index: i32, context: &StepContext) {
-    let count = world.constraint_graph.colors[color_index as usize]
-        .joint_sims
-        .len();
-    for i in 0..count {
-        let mut sim = world.constraint_graph.colors[color_index as usize].joint_sims[i];
-        prepare_joint(world, &mut sim, context);
-        world.constraint_graph.colors[color_index as usize].joint_sims[i] = sim;
-    }
+    // Preparation reads the world, but never the joint arrays. Detach
+    // this color until all workers have prepared their disjoint ranges.
+    let mut joints =
+        std::mem::take(&mut world.constraint_graph.colors[color_index as usize].joint_sims);
+    world.task_count += for_chunks(&mut joints, world.worker_count, 1024, 1, |_, chunk| {
+        for joint in chunk {
+            prepare_joint(world, joint, context);
+        }
+    });
+    world.constraint_graph.colors[color_index as usize].joint_sims = joints;
 }
 
 /// Solve with graph coloring. (b2Solve)
@@ -153,14 +155,24 @@ pub fn solve(world: &mut World, context: &StepContext) {
     for color_index in 0..OVERFLOW_INDEX as usize {
         let contacts = &world.constraint_graph.colors[color_index].contact_sims;
         let states = &world.solver_sets[AWAKE_SET as usize].body_states;
-        prepare_contacts_wide(
+        world.task_count += for_chunks(
             &mut wide_constraints[color_index],
-            contacts,
-            states,
-            context,
-            enable_softening,
-            contact_hertz,
-            contact_damping_ratio,
+            world.worker_count,
+            1024 / LANES,
+            1,
+            |offset, chunk| {
+                let start = offset * LANES;
+                let end = (start + chunk.len() * LANES).min(contacts.len());
+                prepare_contacts_wide(
+                    chunk,
+                    &contacts[start..end],
+                    states,
+                    context,
+                    enable_softening,
+                    contact_hertz,
+                    contact_damping_ratio,
+                );
+            },
         );
     }
 
@@ -335,9 +347,14 @@ pub fn solve(world: &mut World, context: &StepContext) {
         );
 
         for color_index in 0..OVERFLOW_INDEX as usize {
-            store_impulses_wide(
-                &wide_constraints[color_index],
+            world_parts.task_count += for_chunks(
                 &mut graph.colors[color_index].contact_sims,
+                world_parts.worker_count,
+                1024,
+                LANES,
+                |offset, chunk| {
+                    store_impulses_wide(&wide_constraints[color_index][offset / LANES..], chunk);
+                },
             );
 
             // Check for hit events to speed up serial processing later in the
@@ -570,7 +587,10 @@ pub fn solve(world: &mut World, context: &StepContext) {
                         if world.shapes[shape_id as usize].enlarged_aabb {
                             let proxy_key = world.shapes[shape_id as usize].proxy_key;
                             let fat_aabb = world.shapes[shape_id as usize].fat_aabb;
-                            world.broad_phase.enlarge_proxy(proxy_key, fat_aabb);
+                            let kind = crate::broad_phase::proxy_type(proxy_key);
+                            let id = crate::broad_phase::proxy_id(proxy_key);
+                            world.broad_phase.trees[kind as usize].mark_proxy_moved(id, fat_aabb);
+                            world.broad_phase.buffer_move(proxy_key);
                             world.shapes[shape_id as usize].enlarged_aabb = false;
                         }
 
@@ -583,6 +603,9 @@ pub fn solve(world: &mut World, context: &StepContext) {
             }
         }
 
+        for kind in [BodyType::Kinematic, BodyType::Dynamic] {
+            world.broad_phase.trees[kind as usize].refit();
+        }
         world.broad_phase.validate();
         world.profile.refit = get_milliseconds(refit_ticks);
     }

@@ -1,6 +1,5 @@
 // Port of the sensor data model from box2d-cpp-reference/src/sensor.h plus
-// sensor destruction from sensor.c. The overlap update logic lands in a later
-// bring-up commit.
+// parallel sensor overlap queries and event publication from sensor.c.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT
@@ -105,7 +104,7 @@ pub fn destroy_sensor(world: &mut crate::world::World, sensor_shape_id: i32) {
 }
 
 /// Update sensor overlaps and publish begin/end touch events.
-/// (b2SensorTask + b2OverlapSensors — serial: one worker, one range)
+/// (b2SensorTask + b2OverlapSensors)
 pub fn overlap_sensors(world: &mut crate::world::World) {
     use crate::distance::{shape_distance, DistanceInput, SimplexCache};
     use crate::events::{SensorBeginTouchEvent, SensorEndTouchEvent};
@@ -119,161 +118,161 @@ pub fn overlap_sensors(world: &mut crate::world::World) {
         return;
     }
 
-    world.sensor_task_contexts[0]
-        .event_bits
-        .set_bit_count_and_clear(sensor_count as u32);
-
-    // (b2SensorTask over [0, sensorCount))
-    for sensor_index in 0..sensor_count {
-        // Swap overlap arrays
-        {
-            let sensor = &mut world.sensors[sensor_index];
+    let transform_of = |index: i32| {
+        let body = &world.bodies[index as usize];
+        world.solver_sets[body.set_index as usize].body_sims[body.local_index as usize].transform
+    };
+    let run = |start: usize, sensors: &mut [Sensor], task: &mut SensorTaskContext| {
+        task.event_bits.set_bit_count_and_clear(sensor_count as u32);
+        for (local, sensor) in sensors.iter_mut().enumerate() {
+            let sensor_index = start + local;
             std::mem::swap(&mut sensor.overlaps1, &mut sensor.overlaps2);
             sensor.overlaps2.clear();
-
-            // Append sensor hits, then clear them
-            let hits = std::mem::take(&mut sensor.hits);
-            sensor.overlaps2.extend_from_slice(&hits);
-        }
-
-        let sensor_shape_id = world.sensors[sensor_index].shape_id;
-        let (sensor_body_id, sensor_enabled) = {
-            let shape = &world.shapes[sensor_shape_id as usize];
-            (shape.body_id, shape.enable_sensor_events)
-        };
-
-        if world.bodies[sensor_body_id as usize].set_index == DISABLED_SET || !sensor_enabled {
-            if !world.sensors[sensor_index].overlaps1.is_empty() {
-                // This sensor is dropping all overlaps because it has been
-                // disabled.
-                world.sensor_task_contexts[0]
-                    .event_bits
-                    .set_bit(sensor_index as u32);
-            }
-            continue;
-        }
-
-        let transform = crate::body::get_body_transform(world, sensor_body_id);
-
-        debug_assert!(world.shapes[sensor_shape_id as usize].sensor_index == sensor_index as i32);
-        let query_bounds = world.shapes[sensor_shape_id as usize].aabb;
-        let mask_bits = world.shapes[sensor_shape_id as usize].filter.mask_bits;
-
-        // Query all trees. The callback (b2SensorQueryCallback) collects
-        // overlaps into a local list; the world stays borrowed shared.
-        let mut new_overlaps: Vec<Visitor> = Vec::new();
-        {
-            let world_ref: &crate::world::World = world;
-            let sensor_shape = &world_ref.shapes[sensor_shape_id as usize];
-
-            let mut callback = |_proxy_id: i32, user_data: u64| -> bool {
-                let shape_id = user_data as i32;
-
-                if shape_id == sensor_shape_id {
-                    return true;
-                }
-
-                let other_shape = &world_ref.shapes[shape_id as usize];
-
-                // Are sensor events enabled on the other shape?
-                if !other_shape.enable_sensor_events {
-                    return true;
-                }
-
-                // Skip shapes on the same body
-                if other_shape.body_id == sensor_shape.body_id {
-                    return true;
-                }
-
-                // Check filter
-                if !should_shapes_collide(sensor_shape.filter, other_shape.filter) {
-                    return true;
-                }
-
-                // Custom user filter
-                if sensor_shape.enable_custom_filtering || other_shape.enable_custom_filtering {
-                    if let Some(custom_filter_fcn) = world_ref.custom_filter_fcn {
-                        let id_a = ShapeId {
-                            index1: sensor_shape_id + 1,
-                            world0: world_ref.world_id,
-                            generation: sensor_shape.generation,
-                        };
-                        let id_b = ShapeId {
-                            index1: shape_id + 1,
-                            world0: world_ref.world_id,
-                            generation: other_shape.generation,
-                        };
-                        if !custom_filter_fcn(id_a, id_b, world_ref.custom_filter_context) {
-                            return true;
-                        }
-                    }
-                }
-
-                // The relative pose is differenced in double so sensor overlap
-                // stays exact far from the origin
-                let other_transform =
-                    crate::body::get_body_transform(world_ref, other_shape.body_id);
-
-                let input = DistanceInput {
-                    proxy_a: make_shape_distance_proxy(sensor_shape),
-                    proxy_b: make_shape_distance_proxy(other_shape),
-                    transform: inv_mul_world_transforms(transform, other_transform),
-                    use_radii: true,
-                };
-                let mut cache = SimplexCache::default();
-                let output = shape_distance(&input, &mut cache, None);
-
-                let overlaps = output.distance < 10.0 * f32::EPSILON;
-                if !overlaps {
-                    return true;
-                }
-
-                // Record the overlap
-                new_overlaps.push(Visitor {
-                    shape_id,
-                    generation: other_shape.generation,
-                });
-
-                true
+            sensor.overlaps2.append(&mut sensor.hits);
+            let sensor_shape_id = sensor.shape_id;
+            let (sensor_body_id, sensor_enabled) = {
+                let shape = &world.shapes[sensor_shape_id as usize];
+                (shape.body_id, shape.enable_sensor_events)
             };
 
-            for tree in &world_ref.broad_phase.trees {
-                tree.query(query_bounds, mask_bits, &mut callback);
+            if world.bodies[sensor_body_id as usize].set_index == DISABLED_SET || !sensor_enabled {
+                if !sensor.overlaps1.is_empty() {
+                    // This sensor is dropping all overlaps because it has been
+                    // disabled.
+                    task.event_bits.set_bit(sensor_index as u32);
+                }
+                continue;
             }
-        }
 
-        let sensor = &mut world.sensors[sensor_index];
-        sensor.overlaps2.extend_from_slice(&new_overlaps);
+            let transform = transform_of(sensor_body_id);
 
-        // Sort the overlaps to enable finding begin and end events. (The C
-        // comparator orders by shapeId only; duplicates are identical
-        // Visitors, so a stable key sort matches.)
-        sensor.overlaps2.sort_by_key(|visitor| visitor.shape_id);
+            debug_assert!(
+                world.shapes[sensor_shape_id as usize].sensor_index == sensor_index as i32
+            );
+            let query_bounds = world.shapes[sensor_shape_id as usize].aabb;
+            let mask_bits = world.shapes[sensor_shape_id as usize].filter.mask_bits;
 
-        // Remove duplicates from overlaps2 (sorted). Duplicates are possible
-        // due to the hit events appended earlier.
-        sensor.overlaps2.dedup_by_key(|visitor| visitor.shape_id);
+            // Query all trees. The callback (b2SensorQueryCallback) collects
+            // overlaps directly into the worker's exclusive sensor slice.
 
-        let count1 = sensor.overlaps1.len();
-        let count2 = sensor.overlaps2.len();
-        if count1 != count2 {
-            // something changed
-            world.sensor_task_contexts[0]
-                .event_bits
-                .set_bit(sensor_index as u32);
-        } else {
-            for i in 0..count1 {
-                let s1 = sensor.overlaps1[i];
-                let s2 = sensor.overlaps2[i];
+            {
+                let sensor_shape = &world.shapes[sensor_shape_id as usize];
 
-                if s1.shape_id != s2.shape_id || s1.generation != s2.generation {
-                    // something changed
-                    world.sensor_task_contexts[0]
-                        .event_bits
-                        .set_bit(sensor_index as u32);
-                    break;
+                let mut callback = |_proxy_id: i32, user_data: u64| -> bool {
+                    let shape_id = user_data as i32;
+
+                    if shape_id == sensor_shape_id {
+                        return true;
+                    }
+
+                    let other_shape = &world.shapes[shape_id as usize];
+
+                    // Are sensor events enabled on the other shape?
+                    if !other_shape.enable_sensor_events {
+                        return true;
+                    }
+
+                    // Skip shapes on the same body
+                    if other_shape.body_id == sensor_shape.body_id {
+                        return true;
+                    }
+
+                    // Check filter
+                    if !should_shapes_collide(sensor_shape.filter, other_shape.filter) {
+                        return true;
+                    }
+
+                    // Custom user filter
+                    if sensor_shape.enable_custom_filtering || other_shape.enable_custom_filtering {
+                        if let Some(custom_filter_fcn) = world.custom_filter_fcn {
+                            let id_a = ShapeId {
+                                index1: sensor_shape_id + 1,
+                                world0: world.world_id,
+                                generation: sensor_shape.generation,
+                            };
+                            let id_b = ShapeId {
+                                index1: shape_id + 1,
+                                world0: world.world_id,
+                                generation: other_shape.generation,
+                            };
+                            if !custom_filter_fcn(id_a, id_b, world.custom_filter_context) {
+                                return true;
+                            }
+                        }
+                    }
+
+                    // The relative pose is differenced in double so sensor overlap
+                    // stays exact far from the origin
+                    let other_transform = transform_of(other_shape.body_id);
+
+                    let input = DistanceInput {
+                        proxy_a: make_shape_distance_proxy(sensor_shape),
+                        proxy_b: make_shape_distance_proxy(other_shape),
+                        transform: inv_mul_world_transforms(transform, other_transform),
+                        use_radii: true,
+                    };
+                    let mut cache = SimplexCache::default();
+                    let output = shape_distance(&input, &mut cache, None);
+
+                    let overlaps = output.distance < 10.0 * f32::EPSILON;
+                    if !overlaps {
+                        return true;
+                    }
+
+                    // Record the overlap
+                    sensor.overlaps2.push(Visitor {
+                        shape_id,
+                        generation: other_shape.generation,
+                    });
+
+                    true
+                };
+
+                for tree in &world.broad_phase.trees {
+                    tree.query(query_bounds, mask_bits, &mut callback);
                 }
             }
+
+            // Sort the overlaps to enable finding begin and end events. (The C
+            // comparator orders by shapeId only; duplicates are identical
+            // Visitors, so a stable key sort matches.)
+            sensor.overlaps2.sort_by_key(|visitor| visitor.shape_id);
+
+            // Remove duplicates from overlaps2 (sorted). Duplicates are possible
+            // due to the hit events appended earlier.
+            sensor.overlaps2.dedup_by_key(|visitor| visitor.shape_id);
+
+            if sensor.overlaps1 != sensor.overlaps2 {
+                task.event_bits.set_bit(sensor_index as u32);
+            }
+        }
+    };
+    let tasks = &mut world.sensor_task_contexts;
+    let n = if world.custom_filter_fcn.is_some() {
+        1
+    } else {
+        tasks.len().min(sensor_count.div_ceil(128))
+    };
+    if n == 1 {
+        run(0, &mut world.sensors, &mut tasks[0]);
+    } else {
+        let size = sensor_count.div_ceil(n);
+        std::thread::scope(|scope| {
+            let mut jobs = world
+                .sensors
+                .chunks_mut(size)
+                .zip(tasks.iter_mut())
+                .enumerate();
+            let (_, (first, task)) = jobs.next().unwrap();
+            for (i, (chunk, task)) in jobs {
+                scope.spawn(move || run(i * size, chunk, task));
+            }
+            run(0, first, task);
+        });
+        world.task_count += n as i32;
+        let (first, others) = tasks[..n].split_first_mut().unwrap();
+        for task in others {
+            first.event_bits.in_place_union(&task.event_bits);
         }
     }
 

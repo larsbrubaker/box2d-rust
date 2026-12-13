@@ -91,7 +91,7 @@ mod continuous;
 mod integrate;
 mod solve;
 
-use crate::contact_solver::wide_kernels;
+use crate::contact_solver::{wide_kernels, LANES};
 #[cfg(any(target_arch = "x86_64", test))]
 mod eight;
 

@@ -22,7 +22,7 @@
 // Wide (SIMD) contact solver: the graph-color contacts run four or eight lanes at a
 // time through these submodules, while the overflow color keeps the scalar
 // kernels below. See wide.rs for why the wide path is bit-identical.
-const LANES: usize = 4;
+pub(crate) const LANES: usize = 4;
 pub mod wide;
 pub mod wide_kernels;
 

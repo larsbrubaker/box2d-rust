@@ -209,11 +209,11 @@ pub const SCENES: &[&[Scene]] = &[
         ("Dynamic Mover", [20.0, 9.0, 10.0], -10.0, &[]),
         (
             "Geometric Mover",
-            [2.0, 9.0, 10.0],
+            [20.0, 9.0, 10.0],
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Character-Geometric_Mover.json")),
         ),
-        ("Ghost Culling", [0.0, 5.0, 10.0], -10.0, &[]),
+        ("Ghost Culling", [0.0, 1.5, 12.0], -10.0, &[]),
     ],
     &[
         (
@@ -340,18 +340,8 @@ pub const SCENES: &[&[Scene]] = &[
         ),
     ],
     &[
-        (
-            "Falling Hinges",
-            [0.0, 7.5, 10.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Determinism-Falling_Hinges.json")),
-        ),
-        (
-            "Rollback",
-            [0.0, 7.5, 10.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Determinism-Rollback.json")),
-        ),
+        ("Falling Hinges", [0.0, 7.5, 10.0], -10.0, &[]),
+        ("Rollback", [0.0, 7.5, 10.0], -10.0, &[]),
     ],
     &[
         (
@@ -426,7 +416,7 @@ pub const SCENES: &[&[Scene]] = &[
         ("Convex Hull", [0.0, 5.0, 10.0], -10.0, &[]),
     ],
     &[
-        ("Bullet Thin Plate", [0.0, 5.0, 10.0], -10.0, &[]),
+        ("Bullet Thin Plate", [0.0, 1.0, 8.0], -10.0, &[]),
         (
             "Unstable Prismatic Joints",
             [0.0, 1.75, 32.0],
@@ -457,12 +447,7 @@ pub const SCENES: &[&[Scene]] = &[
         ("Varying", [4., 17., 27.5], -10., &[]),
     ],
     &[
-        (
-            "Cart",
-            [0.0, 1.0, 1.5],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Robustness-Cart.json")),
-        ),
+        ("Cart", [0.0, 1.0, 1.5], -22.0, &[]),
         (
             "HighMassRatio1",
             [3.0, 14.0, 25.0],
@@ -481,24 +466,8 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Robustness-HighMassRatio3.json")),
         ),
-        (
-            "Multiple Prismatic",
-            [0.0, 8.0, 12.5],
-            -10.0,
-            include_bytes!(concat!(
-                env!("OUT_DIR"),
-                "/Robustness-Multiple_Prismatic.json"
-            )),
-        ),
-        (
-            "Overlap Recovery",
-            [0.0, 2.5, 3.75],
-            -10.0,
-            include_bytes!(concat!(
-                env!("OUT_DIR"),
-                "/Robustness-Overlap_Recovery.json"
-            )),
-        ),
+        ("Multiple Prismatic", [0.0, 8.0, 12.5], -10.0, &[]),
+        ("Overlap Recovery", [0.0, 2.5, 3.75], -10.0, &[]),
         (
             "Tiny Pyramid",
             [0.0, 0.8, 1.0],
@@ -636,12 +605,7 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Stacking-Circle_Stack.json")),
         ),
-        (
-            "Cliff",
-            [0.0, 5.0, 12.5],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Stacking-Cliff.json")),
-        ),
+        ("Cliff", [0.0, 5.0, 12.5], -10.0, &[]),
         (
             "Confined",
             [0.0, 10.0, 12.5],
@@ -666,12 +630,7 @@ pub const SCENES: &[&[Scene]] = &[
             -10.0,
             include_bytes!(concat!(env!("OUT_DIR"), "/Stacking-Tilted_Stack.json")),
         ),
-        (
-            "Vertical Stack",
-            [-7.0, 9.0, 14.0],
-            -10.0,
-            include_bytes!(concat!(env!("OUT_DIR"), "/Stacking-Vertical_Stack.json")),
-        ),
+        ("Vertical Stack", [-7.0, 9.0, 14.0], -10.0, &[]),
     ],
     &[
         (

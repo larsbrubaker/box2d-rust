@@ -2,69 +2,9 @@ mod diagram;
 mod tree_draw;
 mod world;
 use super::*;
-use agg_gui::Color;
+mod drawing;
+use drawing::*;
 use tree_draw::draw_tree;
-fn rgb(c: u32) -> Color {
-    Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-fn panel(c: &mut dyn DrawCtx, r: Rect, radius: f64, fill: u32) {
-    c.set_fill_color(rgb(fill));
-    c.begin_path();
-    c.rounded_rect(r.x, r.y, r.width, r.height, radius);
-    c.fill();
-}
-fn text(c: &mut dyn DrawCtx, x: f64, y: f64, size: f64, color: u32, label: &str) {
-    c.set_fill_color(rgb(color));
-    c.set_font_size(size);
-    c.fill_text(label, x, y - size * 0.36);
-}
-fn line(c: &mut dyn DrawCtx, a: [f64; 2], b: [f64; 2], w: f64, col: u32) {
-    c.set_stroke_color(rgb(col));
-    c.set_line_width(w);
-    c.begin_path();
-    c.move_to(a[0], a[1]);
-    c.line_to(b[0], b[1]);
-    c.stroke();
-}
-fn dot(c: &mut dyn DrawCtx, p: [f64; 2], r: f64, col: u32) {
-    c.set_fill_color(rgb(col));
-    c.begin_path();
-    c.circle(p[0], p[1], r);
-    c.fill();
-}
-struct Palette {
-    bar: u32,
-    panel: u32,
-    raised: u32,
-    text: u32,
-    sub: u32,
-    accent: u32,
-    sky: u32,
-    grid: u32,
-    edge: u32,
-}
-const LIGHT: Palette = Palette {
-    bar: 0xffffff,
-    panel: 0xf9fafc,
-    raised: 0xe8edf5,
-    text: 0x172644,
-    sub: 0x526580,
-    accent: 0x2655cb,
-    sky: 0xf1f5fc,
-    grid: 0xdce5f2,
-    edge: 0x233854,
-};
-const DARK: Palette = Palette {
-    bar: 0x161e2f,
-    panel: 0x121a2a,
-    raised: 0x25334c,
-    text: 0xf4f7ff,
-    sub: 0xadc0da,
-    accent: 0x86abff,
-    sky: 0x0b1321,
-    grid: 0x1b2940,
-    edge: 0xc2d9fc,
-};
 impl Studio {
     pub fn draw(&mut self, c: &mut dyn DrawCtx) {
         let p = if self.effective == Some(Theme::Dark) {
@@ -419,6 +359,28 @@ impl Studio {
                     &l.chars().take(35).collect::<String>(),
                 );
             }
+        } else if let Some(rows) = self
+            .sample
+            .controls
+            .as_ref()
+            .map(|c| c.controls(&self.sample.sim))
+            .or_else(|| {
+                self.sample
+                    .bodies
+                    .as_ref()
+                    .map(|b| b.controls(&self.sample.sim))
+            })
+        {
+            for (i, (label, on)) in rows.into_iter().enumerate() {
+                button!(
+                    w - 202.,
+                    h - 164. - i as f64 * 34.,
+                    182.,
+                    &label,
+                    Action::Body(i),
+                    on
+                );
+            }
         } else if let Some(q) = &self.sample.world_query {
             let x = w - 202.;
             let mut y = h - 164.;
@@ -514,6 +476,38 @@ impl Studio {
                     control.checked()
                 );
             }
+        } else if let Some(g) = &self.sample.ghost {
+            button!(
+                w - 168.,
+                h - 164.,
+                148.,
+                &format!("Speed    {:.1}", g.speed),
+                Action::Mover(0),
+                false
+            );
+            button!(w - 168., h - 198., 148., "Launch", Action::Mover(10), false);
+        } else if let Some(m) = &self.sample.geometric {
+            let x = w - 168.;
+            for (i, (name, _)) in box2d_wasm::DynamicMover::CONTROLS.iter().enumerate() {
+                let label = if i == 6 { "Gravity" } else { name };
+                button!(
+                    x,
+                    h - 164. - i as f64 * 34.,
+                    148.,
+                    &format!("{label}  {:.2}", m.tuning[i]),
+                    Action::Mover(i),
+                    false
+                );
+            }
+            button!(x, h - 504., 148., "Push bodies", Action::Mover(10), m.push);
+            button!(
+                x,
+                h - 538.,
+                148.,
+                "Lock camera",
+                Action::Mover(11),
+                m.follow
+            );
         } else if let Some(m) = &self.sample.dynamic {
             let x = w - 168.;
             for (i, (name, _)) in box2d_wasm::DynamicMover::CONTROLS.iter().enumerate() {
@@ -575,10 +569,68 @@ impl Studio {
             for (i, l) in e.details.iter().enumerate() {
                 text(c, 254., h - 143. - 17. * i as f64, 12., p.text, l);
             }
-        } else if GROUPS[self.group] == "Determinism" {
-            button!(249., 54., 106., "Save frame", Action::Checkpoint, false);
-            if self.checkpoint.is_some() {
-                button!(361., 54., 82., "Restore", Action::Restore, false);
+        } else if let Some(run) = &self.sample.hinges {
+            if let Some((sleep, hash)) = run.reference {
+                let x = w - 192.;
+                text(
+                    c,
+                    x,
+                    h - 117.,
+                    12.,
+                    p.text,
+                    &format!("Sleep {sleep}   0x{hash:08X}"),
+                );
+                let kb = run.snapshots.iter().map(|s| s.1.len()).sum::<usize>() / 1024;
+                text(
+                    c,
+                    x,
+                    h - 136.,
+                    12.,
+                    p.text,
+                    &format!("{} snapshots, {kb} kB", run.snapshots.len()),
+                );
+                let page = run.selected / 8 * 8;
+                for (i, (step, image)) in run.snapshots.iter().enumerate().skip(page).take(8) {
+                    button!(
+                        x,
+                        h - 175. - 31. * (i - page) as f64,
+                        166.,
+                        &format!("Step {step}   {} kB", image.len() / 1024),
+                        Action::PickFrame(i),
+                        i == run.selected
+                    );
+                }
+                if page > 0 {
+                    button!(x, h - 425., 38., "<", Action::PickFrame(page - 8), false);
+                }
+                if page + 8 < run.snapshots.len() {
+                    button!(
+                        x + 128.,
+                        h - 425.,
+                        38.,
+                        ">",
+                        Action::PickFrame(page + 8),
+                        false
+                    );
+                }
+                if !self.recording {
+                    button!(x + 40., h - 425., 86., "Roll Back", Action::RollBack, false);
+                }
+            } else if !run.snapshots.is_empty() {
+                text(
+                    c,
+                    w - 185.,
+                    h - 117.,
+                    12.,
+                    p.text,
+                    &format!("Reference step {}", self.steps),
+                );
+            }
+            if !self.recording {
+                button!(249., 54., 106., "Save frame", Action::Checkpoint, false);
+                if self.checkpoint.is_some() {
+                    button!(361., 54., 82., "Restore", Action::Restore, false);
+                }
             }
         } else if self.name() == "Chain Builder" {
             button!(
@@ -640,7 +692,8 @@ impl Studio {
             "Motion Lock Joint" | "Locked Joints" => "L    Push",
             "Pinball" => "A / D    Flippers",
 
-            _ if GROUPS[self.group] == "Character" => "A / D    Move      W    Jump",
+            "Geometric Mover" => "A / D    Move      Space    Jump",
+            "Ghost Culling" => "Adjust speed and press Launch",
             _ => "Drag to grab or pan     Scroll to zoom     Shift + click to push",
         };
 

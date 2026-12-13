@@ -140,7 +140,16 @@ impl Studio {
             );
         }
         if let Some([x, y]) = self.sample.mover {
-            capsule(xy(x, y - 0.5), xy(x, y + 0.5), 0.3 * scale, 0xff8750);
+            capsule(
+                xy(x, y - 0.5),
+                xy(x, y + 0.5),
+                0.3 * scale,
+                if self.sample.geometric.as_ref().is_some_and(|m| m.grounded) {
+                    0xff8750
+                } else {
+                    0x35c9bc
+                },
+            );
         }
         for v in lines.as_chunks::<5>().0 {
             line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.7, p.edge);
@@ -150,6 +159,12 @@ impl Studio {
         }
         for v in &self.sample.lines {
             line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.6, p.accent);
+        }
+        if self.sample.ghost.is_some() {
+            for (y, label) in [(4.2, "Unfiltered"), (1.2, "Shallow contacts rejected")] {
+                let [x, y] = xy(-9.8, y);
+                text(c, x, y, 12., p.text, label);
+            }
         }
         if let Some(q) = &self.sample.world_query {
             self.sample.info.clone_from(&q.diagram.info);
@@ -165,8 +180,13 @@ impl Studio {
                 dot(c, xy(v[0], v[1]), 3.5, 0x13986d);
             }
         } else {
-            for v in &self.sample.points {
-                dot(c, xy(v[0], v[1]), 4., 0xe13964);
+            for (i, v) in self.sample.points.iter().enumerate() {
+                let color = self
+                    .sample
+                    .controls
+                    .as_ref()
+                    .map_or(0xe13964, |c| c.point_color(i));
+                dot(c, xy(v[0], v[1]), 5., color);
             }
         }
     }

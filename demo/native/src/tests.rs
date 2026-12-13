@@ -375,3 +375,173 @@ fn hull_stays_fixed_until_generation_requested() {
     app.advance();
     assert_ne!(generated, app.sample.points);
 }
+
+#[test]
+fn geometric_movement_and_jump() {
+    let mut app = studio_scene("Character", "Geometric Mover");
+    for _ in 0..90 {
+        app.advance();
+    }
+    let p = app.sample.mover.unwrap();
+    assert!(app.sample.geometric.as_ref().unwrap().grounded, "{p:?}");
+    assert_eq!(app.camera[0], p[0] as f64);
+    app.keys[2] = true;
+    for _ in 0..10 {
+        app.advance();
+    }
+    assert!(app.sample.mover.unwrap()[1] > p[1] + 0.5);
+    app.sample.tune_character(10, 0.);
+    assert!(!app.sample.geometric.as_ref().unwrap().push);
+}
+
+#[test]
+fn ghost_tile_edges_and_wall() {
+    let mut app = studio_scene("Character", "Ghost Culling");
+    for _ in 0..90 {
+        app.advance();
+    }
+    let g = app.sample.ghost.as_ref().unwrap();
+    let x = app.sample.sim.body_world_point(g.players[1], 0., 0.)[0];
+    assert!((9.4..9.6).contains(&x), "{x}");
+    app.sample.tune_character(0, 1.);
+    app.sample.tune_character(10, 0.);
+    let g = app.sample.ghost.as_ref().unwrap();
+    assert_eq!(g.rejected, 0);
+    assert_eq!(app.sample.sim.get_linear_velocity(g.players[1])[0], 100.);
+    for _ in 0..18 {
+        app.advance();
+    }
+    let g = app.sample.ghost.as_ref().unwrap();
+    let x = app.sample.sim.body_world_point(g.players[1], 0., 0.)[0];
+    assert!((9.4..9.6).contains(&x), "{x}");
+}
+
+#[test]
+fn body_controls() {
+    let mut app = studio_scene("Bodies", "Body Type");
+    app.act(Action::Body(1));
+    assert_eq!(app.sample.sim.get_linear_velocity(3)[0], -3.);
+    for _ in 0..230 {
+        app.advance();
+    }
+    assert!(app.sample.sim.get_linear_velocity(3)[0] > 0.);
+    for kind in [2, 0, 1] {
+        app.act(Action::Body(kind));
+        for id in [3, 2, 5, 6, 8] {
+            assert_eq!(app.sample.sim.get_body_type(id), kind as i32);
+        }
+        for enabled in [false, true] {
+            app.act(Action::Body(3));
+            app.advance();
+            assert_eq!(app.sample.sim.is_body_enabled(5), enabled);
+        }
+    }
+    let mut app = studio_scene("Bodies", "Sleep");
+    for count in [9, 8] {
+        app.act(Action::Body(2));
+        app.advance();
+        assert_eq!(app.sample.sim.body_count(), count);
+    }
+    let mut app = studio_scene("Bodies", "Weeble");
+    app.act(Action::Body(0));
+    assert_eq!(app.sample.sim.body_world_point(1, 0., 0.)[1], 5.);
+    let mut app = studio_scene("Bodies", "Set Velocity");
+    app.advance();
+    assert_eq!(app.sample.sim.get_linear_velocity(1)[1], -20.);
+}
+
+#[test]
+fn determinism_reference_and_rollback() {
+    for name in ["Falling Hinges", "Rollback"] {
+        let mut app = studio_scene("Determinism", name);
+        for _ in 0..300 {
+            app.advance();
+        }
+        let expected = Some((299, 0x465F3DF4));
+        assert_eq!(app.sample.hinges.as_ref().unwrap().result, expected);
+        if name == "Rollback" {
+            for index in [6, 0, 14] {
+                app.act(Action::PickFrame(index));
+                app.act(Action::RollBack);
+                assert_eq!(app.steps, index as u64 * 20);
+                for _ in app.steps..300 {
+                    app.advance();
+                }
+                let run = app.sample.hinges.as_ref().unwrap();
+                assert_eq!(run.result, expected);
+                assert_eq!(run.snapshots.len(), 16);
+            }
+        }
+    }
+}
+
+#[test]
+fn stack_and_plate_controls() {
+    let mut a = studio_scene("Stacking", "Vertical Stack");
+    let s = &mut a.sample.sim;
+    let c = a.sample.controls.as_mut().unwrap();
+    assert_eq!(s.body_count(), 13);
+    c.adjust(s, 2, 1.);
+    assert_eq!(s.body_count(), 121);
+    c.adjust(s, 6, 0.);
+    assert_eq!(s.body_count(), 111);
+    c.adjust(s, 3, 1.);
+    for _ in 0..2 {
+        c.adjust(s, 5, 0.);
+        assert_eq!(s.body_count(), 119);
+    }
+    c.adjust(s, 0, 0.);
+    assert_eq!(s.body_count(), 121);
+    let mut cliff = studio_scene("Stacking", "Cliff");
+    cliff.act(Action::Body(0));
+    assert_eq!(cliff.sample.sim.body_count(), 10);
+    assert_eq!(cliff.sample.sim.get_linear_velocity(10)[0], -2.);
+    let mut b = studio_scene("Issues", "Bullet Thin Plate");
+    for _ in 0..60 {
+        b.advance();
+        // Upstream 1b7aa84. The thin surfaces must stop both bodies at full radius.
+        if b.steps == 1 {
+            for i in 2..4 {
+                assert_eq!(b.sample.sim.body_world_point(i, 0., 0.)[1], 1.0100001);
+            }
+        }
+        if b.steps == 2 {
+            assert_eq!(b.sample.sim.body_world_point(2, 0., 0.)[1], 1.0099452);
+            assert_eq!(b.sample.sim.body_world_point(3, 0., 0.)[1], 1.0099332);
+        }
+    }
+    assert!(
+        b.sample.info.contains("polygon 0/2    chain 0/2"),
+        "{}",
+        b.sample.info
+    );
+    b.act(Action::Body(3));
+    b.act(Action::Body(5));
+    for _ in 0..60 {
+        b.advance();
+    }
+    assert!(b.sample.info.contains("polygon 0/0    chain 0/0"));
+}
+
+#[test]
+fn robustness_tuning() {
+    for (name, count, joints, substeps) in [
+        ("Cart", 4, 2, 12),
+        ("Overlap Recovery", 56, 0, 4),
+        ("Multiple Prismatic", 7, 6, 4),
+    ] {
+        let mut app = studio_scene("Robustness", name);
+        assert_eq!(app.substeps, substeps);
+        if name == "Cart" {
+            assert_eq!(app.sample.gravity, -22.);
+        }
+        let s = &mut app.sample.sim;
+        let c = app.sample.controls.as_mut().unwrap();
+        for i in 0..c.controls(s).len() {
+            c.adjust(s, i, 1.);
+            s.step(DT, substeps);
+        }
+        assert_eq!(s.body_count(), count);
+        assert_eq!(s.joint_count(), joints);
+    }
+}

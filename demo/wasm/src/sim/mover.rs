@@ -1,4 +1,4 @@
-//! C-exact Character Mover (`sample_character.cpp` Mover::SolveMove / Kick).
+//! Geometric mover (geometric_mover.cpp), with optional legacy shape probes.
 //! Capsule is query-driven (not a rigid body): CollideMover → SolvePlanes →
 //! CastMover → ClipVector, with Quake-style friction and a pogo spring.
 
@@ -108,6 +108,10 @@ impl SimWorld {
         self.mover_air_steer = air_steer;
         self.mover_pogo_hertz = pogo_hertz;
         self.mover_pogo_damping = pogo_damping;
+    }
+
+    pub fn mover_set_push_bodies(&mut self, enabled: bool) {
+        self.mover_push_bodies = enabled;
     }
 
     /// 0=Point, 1=Circle, 2=Segment (`sample_character.cpp:606`).
@@ -228,7 +232,7 @@ impl SimWorld {
         let speed = length(self.mover_velocity);
         if speed < self.mover_min_speed {
             self.mover_velocity = VEC2_ZERO;
-        } else if self.mover_on_ground {
+        } else if self.mover_on_ground && speed > 0. {
             let control = if speed < self.mover_stop_speed {
                 self.mover_stop_speed
             } else {
@@ -251,10 +255,6 @@ impl SimWorld {
         };
         let desired_speed = desired_speed_raw.min(self.mover_max_speed);
 
-        if self.mover_on_ground {
-            self.mover_velocity.y = 0.0;
-        }
-
         // Accelerate (:267-280)
         let current_speed = dot(self.mover_velocity, desired_direction);
         let add_speed = desired_speed - current_speed;
@@ -271,11 +271,13 @@ impl SimWorld {
             self.mover_velocity = add(self.mover_velocity, mul_sv(accel_speed, desired_direction));
         }
 
-        self.mover_velocity.y -= self.mover_gravity * time_step;
-
         // Pogo cast (:284-371)
-        let pogo_rest_length = 3.0 * capsule.radius;
-        let ray_length = pogo_rest_length + capsule.radius;
+        let pogo_rest_length = 0.9;
+        let ray_length = if self.mover_on_ground {
+            2. * pogo_rest_length
+        } else {
+            pogo_rest_length
+        };
         let circle_r = 0.5 * capsule.radius;
         let segment_offset = Vec2 {
             x: 0.75 * capsule.radius,
@@ -284,7 +286,7 @@ impl SimWorld {
 
         let pogo_filter = QueryFilter {
             category_bits: MOVER_BIT,
-            mask_bits: STATIC_BIT | DYNAMIC_BIT,
+            mask_bits: STATIC_BIT | DYNAMIC_BIT | MOVER_BIT,
         };
 
         let (proxy, translation) = match self.mover_pogo_shape {
@@ -329,47 +331,56 @@ impl SimWorld {
         let mut cast_point = Pos { x: 0.0, y: 0.0 };
         let mut cast_shape = None;
 
-        world_cast_shape(
-            &mut self.world,
-            origin,
-            &proxy,
-            translation,
-            pogo_filter,
-            |shape_id, point, _normal, fraction| {
-                cast_hit = true;
-                cast_fraction = fraction;
-                cast_point = point;
-                cast_shape = Some(shape_id);
-                fraction
-            },
-        );
-
-        if !self.mover_on_ground {
-            self.mover_on_ground = cast_hit && self.mover_velocity.y <= 0.01;
+        let mut normal_y = 0.;
+        let mut closest = |shape_id, point, normal: Vec2, fraction| {
+            cast_hit = true;
+            cast_fraction = fraction;
+            cast_point = point;
+            cast_shape = Some(shape_id);
+            normal_y = normal.y;
+            fraction
+        };
+        if self.mover_pogo_shape == PogoShape::Point as i32 {
+            box2d_rust::world::world_cast_ray(
+                &mut self.world,
+                origin,
+                translation,
+                pogo_filter,
+                &mut closest,
+            );
         } else {
-            self.mover_on_ground = cast_hit;
+            world_cast_shape(
+                &mut self.world,
+                origin,
+                &proxy,
+                translation,
+                pogo_filter,
+                &mut closest,
+            );
         }
-
+        self.mover_on_ground =
+            cast_hit && normal_y > 0.7 && (self.mover_on_ground || self.mover_velocity.y <= 0.01);
         self.mover_pogo_draw.clear();
-        if !cast_hit {
-            self.mover_pogo_velocity = 0.0;
-            let delta = translation;
-            self.mover_pogo_draw.extend_from_slice(&[
-                origin.x,
-                origin.y,
-                origin.x + delta.x,
-                origin.y + delta.y,
-                0.0,
-                self.mover_pogo_shape as f32,
-                if self.mover_pogo_shape == PogoShape::Circle as i32 {
-                    circle_r
-                } else {
-                    segment_offset.x
-                },
-            ]);
+        let delta = mul_sv(cast_fraction, translation);
+        self.mover_pogo_draw.extend_from_slice(&[
+            origin.x,
+            origin.y,
+            origin.x + delta.x,
+            origin.y + delta.y,
+            if cast_hit { 1. } else { 0. },
+            self.mover_pogo_shape as f32,
+            if self.mover_pogo_shape == PogoShape::Circle as i32 {
+                circle_r
+            } else {
+                segment_offset.x
+            },
+        ]);
+        if !self.mover_on_ground {
+            self.mover_velocity.y -= self.mover_gravity * time_step;
+            self.mover_pogo_velocity = 0.;
         } else {
-            let pogo_current_length = cast_fraction * ray_length;
-            let offset = pogo_current_length - pogo_rest_length;
+            self.mover_velocity.y = 0.;
+            let offset = cast_fraction * ray_length - pogo_rest_length;
             self.mover_pogo_velocity = spring_damper(
                 self.mover_pogo_hertz,
                 self.mover_pogo_damping,
@@ -377,20 +388,6 @@ impl SimWorld {
                 self.mover_pogo_velocity,
                 time_step,
             );
-            let delta = mul_sv(cast_fraction, translation);
-            self.mover_pogo_draw.extend_from_slice(&[
-                origin.x,
-                origin.y,
-                origin.x + delta.x,
-                origin.y + delta.y,
-                1.0,
-                self.mover_pogo_shape as f32,
-                if self.mover_pogo_shape == PogoShape::Circle as i32 {
-                    circle_r
-                } else {
-                    segment_offset.x
-                },
-            ]);
             if let Some(shape_id) = cast_shape {
                 let body_id = shape_get_body(&self.world, shape_id);
                 body_apply_force(
@@ -404,16 +401,12 @@ impl SimWorld {
         }
 
         let target = offset_pos(
-            self.mover_position,
-            add(
-                mul_sv(time_step, self.mover_velocity),
-                mul_sv(
-                    time_step * self.mover_pogo_velocity,
-                    Vec2 { x: 0.0, y: 1.0 },
-                ),
-            ),
+            offset_pos(self.mover_position, mul_sv(time_step, self.mover_velocity)),
+            Vec2 {
+                x: 0.,
+                y: time_step * self.mover_pogo_velocity,
+            },
         );
-
         let collide_filter = QueryFilter {
             category_bits: MOVER_BIT,
             mask_bits: STATIC_BIT | DYNAMIC_BIT | MOVER_BIT,
@@ -426,7 +419,9 @@ impl SimWorld {
         self.mover_total_iterations = 0;
         let tolerance = 0.01f32;
 
+        let mut extras = Vec::with_capacity(PLANE_CAPACITY);
         for _iteration in 0..5 {
+            extras.clear();
             let mut hits: Vec<(box2d_rust::id::ShapeId, box2d_rust::math_functions::Plane)> =
                 Vec::with_capacity(PLANE_CAPACITY);
             world_collide_mover(
@@ -435,7 +430,11 @@ impl SimWorld {
                 &capsule,
                 collide_filter,
                 |shape_id, plane_result| {
-                    if plane_result.hit {
+                    if plane_result.hit && hits.len() < PLANE_CAPACITY {
+                        extras.push((
+                            shape_id,
+                            offset_pos(self.mover_position, plane_result.point),
+                        ));
                         hits.push((shape_id, plane_result.plane));
                     }
                     true
@@ -478,6 +477,46 @@ impl SimWorld {
             }
         }
 
+        if self.mover_push_bodies {
+            use box2d_rust::body::{
+                body_apply_linear_impulse, body_get_mass, body_get_rotational_inertia,
+                body_get_world_point_velocity, body_is_fixed_rotation,
+            };
+            use box2d_rust::math_functions::{cross, neg, sub};
+            for ((shape, point), plane) in extras.into_iter().zip(&self.mover_planes) {
+                let id = shape_get_body(&self.world, shape);
+                if body_get_type(&self.world, id) != BodyType::Dynamic {
+                    continue;
+                }
+                let normal = neg(plane.plane.normal);
+                let mass = body_get_mass(&self.world, id);
+                let inertia = body_get_rotational_inertia(&self.world, id);
+                let inv_mass = if mass > 0. { 1. / mass } else { 0. };
+                let inv_i = if inertia > 0. && !body_is_fixed_rotation(&self.world, id) {
+                    1. / inertia
+                } else {
+                    0.
+                };
+                let r = sub_pos(point, body_get_world_center(&self.world, id));
+                let rn = cross(r, normal);
+                let k = inv_mass + inv_i * rn * rn;
+                let vn = dot(
+                    sub(
+                        body_get_world_point_velocity(&self.world, id, point),
+                        self.mover_velocity,
+                    ),
+                    normal,
+                );
+                let impulse = if k > 0. { (-(1. / k) * vn).max(0.) } else { 0. };
+                body_apply_linear_impulse(
+                    &mut self.world,
+                    id,
+                    mul_sv(impulse, normal),
+                    point,
+                    true,
+                );
+            }
+        }
         self.mover_velocity = clip_vector(self.mover_velocity, &self.mover_planes);
     }
 }

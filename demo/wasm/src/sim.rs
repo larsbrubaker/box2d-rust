@@ -8,6 +8,7 @@
 
 mod benchmark_ops;
 mod body_ops;
+mod determinism;
 mod event_attach;
 mod event_ops;
 mod human;
@@ -66,6 +67,7 @@ pub struct SimWorld {
     /// Spawned ragdolls (`shared/human.c` CreateHuman).
     pub(crate) humans: Vec<human::Human>,
     /// Character mover state (not a body; driven by the mover queries).
+    pub(crate) mover_push_bodies: bool,
     pub(crate) mover_position: m::Pos,
     pub(crate) mover_velocity: m::Vec2,
     pub(crate) mover_pogo_velocity: f32,
@@ -139,6 +141,7 @@ impl SimWorld {
             shapes: Vec::new(),
             chains: Vec::new(),
             humans: Vec::new(),
+            mover_push_bodies: true,
             mover_position: m::POS_ZERO,
             mover_velocity: m::VEC2_ZERO,
             mover_pogo_velocity: 0.0,
@@ -150,7 +153,7 @@ impl SimWorld {
             mover_pogo_draw: Vec::new(),
             mover_kick_draw: Vec::new(),
             // C defaults (`sample_character.cpp:595-606`)
-            mover_pogo_shape: PogoShape::Segment as i32,
+            mover_pogo_shape: PogoShape::Point as i32,
             mover_jump_speed: 10.0,
             mover_min_speed: 0.1,
             mover_max_speed: 6.0,

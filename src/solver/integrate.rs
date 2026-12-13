@@ -30,7 +30,7 @@ pub(super) fn integrate_velocities(world: &mut World, context: &StepContext) {
     let sims = &set.body_sims;
     let states = &mut set.body_states;
 
-    world.task_count += integrate_chunks(states, world.worker_count, |offset, states| {
+    world.task_count += for_chunks(states, world.worker_count, 4096, 1, |offset, states| {
         for (state, sim) in states.iter_mut().zip(&sims[offset..]) {
             let v = state.linear_velocity;
             let w = state.angular_velocity;
@@ -76,7 +76,7 @@ pub(super) fn integrate_positions(world: &mut World, context: &StepContext) {
 
     let states = &mut world.solver_sets[AWAKE_SET as usize].body_states;
 
-    world.task_count += integrate_chunks(states, world.worker_count, |_, states| {
+    world.task_count += for_chunks(states, world.worker_count, 4096, 1, |_, states| {
         for state in states.iter_mut() {
             let mut v = state.linear_velocity;
             let mut w = state.angular_velocity;
@@ -337,26 +337,29 @@ pub(super) fn finalize_bodies(
     }
 }
 
-/// The caller handles the first chunk. Each worker owns an exclusive slice
-/// of states and reads the corresponding body sims through a shared borrow.
-fn integrate_chunks<T: Send>(
-    states: &mut [T],
+/// The calling thread runs the first range. A stride larger than one
+/// keeps packed contact lanes together, including a short final block.
+pub(super) fn for_chunks<T: Send>(
+    items: &mut [T],
     workers: i32,
-    integrate: impl Fn(usize, &mut [T]) + Sync,
+    threshold: usize,
+    stride: usize,
+    run: impl Fn(usize, &mut [T]) + Sync,
 ) -> i32 {
-    let count = (workers as usize).min(states.len().div_ceil(4096));
+    let count = (workers as usize).min(items.len().div_ceil(threshold));
     if count < 2 {
-        integrate(0, states);
+        run(0, items);
         return 0;
     }
-    let size = states.len().div_ceil(count);
-    let (first, rest) = states.split_at_mut(size);
+    let size = items.len().div_ceil(count).next_multiple_of(stride);
+    let chunks = items.len().div_ceil(size);
+    let (first, rest) = items.split_at_mut(size);
     std::thread::scope(|scope| {
-        let integrate = &integrate;
+        let run = &run;
         for (i, chunk) in rest.chunks_mut(size).enumerate() {
-            scope.spawn(move || integrate((i + 1) * size, chunk));
+            scope.spawn(move || run((i + 1) * size, chunk));
         }
-        integrate(0, first);
+        run(0, first);
     });
-    count as i32
+    chunks as i32
 }

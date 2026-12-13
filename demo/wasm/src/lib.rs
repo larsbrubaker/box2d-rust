@@ -53,7 +53,9 @@ pub fn polygon_points(sides: u32, radius: f32, angle: f32, cx: f32, cy: f32) -> 
 mod collision_queries;
 mod dynamic_mover;
 mod dynamic_tree_demo;
+mod ghost;
 pub use dynamic_mover::DynamicMover;
+pub use ghost::Ghost;
 mod geometry_demo;
 mod interact;
 mod replay;

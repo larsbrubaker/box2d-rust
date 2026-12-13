@@ -214,8 +214,8 @@
 ["add_body",112,6,0,1],
 ["attach_box_filter",54,2,0.1,0,4,4294967295],
 ["shape_set_plane_user_data",2,0.1,true],
-["mover_spawn",2,8],
+["mover_spawn",0,8],
 ["mover_set_params",10,0.1,6,3,20,8,30,0.2,5,0.8],
-["mover_set_pogo_shape",2],
+["mover_set_pogo_shape",0],
 ["set_target_transform",54,112,6,0,0.016666666666666666,true]
 ]

@@ -1,8 +1,7 @@
 // The narrow phase from physics_world.c: b2CollideTask/b2Collide (narrow phase
 // + contact state transitions), plus b2ValidateContacts.
 //
-// The serial port gathers contact locations instead of the C's arena array of
-// ContactSim pointers, and processes them in the same order: graph colors
+// Split disjoint mutable ranges in the same order as the C gather: graph colors
 // 0..GRAPH_COLOR_COUNT (overflow included) then the awake set's non-touching
 // contacts.
 //
@@ -29,13 +28,14 @@ fn relative_cos(a: Rot, b: Rot) -> f32 {
     a.c * b.c + a.s * b.s
 }
 
-/// Location of a contact sim during the narrow phase: a graph color index or
-/// NULL_INDEX for the awake set's non-touching array, plus the local index.
-/// (The C gathers b2ContactSim pointers; pointers are unstable in Rust.)
-#[derive(Clone, Copy)]
-struct ContactSimLocation {
-    color_index: i32,
-    local_index: i32,
+struct NarrowPhase<'a> {
+    bodies: &'a [crate::body::Body],
+    shapes: &'a [crate::shape::Shape],
+    head_sets: &'a [SolverSet],
+    awake_body_sims: &'a [BodySim],
+    sleeping_sets: &'a [SolverSet],
+    contact_recycle_distance: f32,
+    update: ContactUpdateContext,
 }
 
 /// Borrow a body sim in place from the split solver sets. The solver sets are
@@ -62,36 +62,14 @@ fn located_body_sim<'a>(
 
 /// Update one contact in the narrow phase. (the b2CollideTask loop body)
 fn collide_contact(
-    world: &mut World,
-    location: ContactSimLocation,
-    update_context: &ContactUpdateContext,
+    world: &NarrowPhase<'_>,
+    contact_sim: &mut ContactSim,
+    task: &mut super::TaskContext,
 ) {
+    let update_context = &world.update;
     let recycle_distance = world.contact_recycle_distance;
     let speculative_distance_ = speculative_distance();
     let recycle_distance_non_touching = min_float(recycle_distance, speculative_distance_);
-
-    // Split the solver sets so the awake set's non-touching contact sims can be
-    // mutated in place while the body sims (which may live in the same set) are
-    // read through shared references. This mirrors the C, which holds raw
-    // pointers to the contact sim and both body sims at once, avoiding the
-    // per-contact ContactSim/BodySim copies of the earlier port.
-    let (head_sets, tail_sets) = world.solver_sets.split_at_mut(AWAKE_SET as usize);
-    let (awake_slice, sleeping_sets) = tail_sets.split_at_mut(1);
-    let SolverSet {
-        contact_sims: awake_contact_sims,
-        body_sims: awake_body_sims,
-        ..
-    } = &mut awake_slice[0];
-
-    // Update the contact sim in place: touching contacts live in the constraint
-    // graph, non-touching contacts in the awake set.
-    let contact_sim: &mut ContactSim = if location.color_index != NULL_INDEX {
-        &mut world.constraint_graph.colors[location.color_index as usize].contact_sims
-            [location.local_index as usize]
-    } else {
-        &mut awake_contact_sims[location.local_index as usize]
-    };
-
     let contact_id = contact_sim.contact_id;
 
     // Do proxies still overlap?
@@ -104,9 +82,7 @@ fn collide_contact(
     if !overlap {
         contact_sim.sim_flags |= contact_flags::SIM_DISJOINT;
         contact_sim.sim_flags &= !contact_flags::SIM_TOUCHING;
-        world.task_contexts[0]
-            .contact_state_bit_set
-            .set_bit(contact_id as u32);
+        task.contact_state_bit_set.set_bit(contact_id as u32);
         return;
     }
 
@@ -122,16 +98,16 @@ fn collide_contact(
     let body_a = &world.bodies[shape_body_id_a as usize];
     let body_b = &world.bodies[shape_body_id_b as usize];
     let body_sim_a = located_body_sim(
-        &*head_sets,
-        &*awake_body_sims,
-        &*sleeping_sets,
+        world.head_sets,
+        world.awake_body_sims,
+        world.sleeping_sets,
         body_a.set_index,
         body_a.local_index,
     );
     let body_sim_b = located_body_sim(
-        &*head_sets,
-        &*awake_body_sims,
-        &*sleeping_sets,
+        world.head_sets,
+        world.awake_body_sims,
+        world.sleeping_sets,
         body_b.set_index,
         body_b.local_index,
     );
@@ -236,7 +212,7 @@ fn collide_contact(
                 mp.persisted = true;
             }
 
-            world.task_contexts[0].recycled_contact_count += 1;
+            task.recycled_contact_count += 1;
 
             // Contact is recycled. This also skips updating other aspects of
             // the contact such as material parameters.
@@ -273,14 +249,10 @@ fn collide_contact(
     // events.
     if touching && !was_touching {
         contact_sim.sim_flags |= contact_flags::SIM_STARTED_TOUCHING;
-        world.task_contexts[0]
-            .contact_state_bit_set
-            .set_bit(contact_id as u32);
+        task.contact_state_bit_set.set_bit(contact_id as u32);
     } else if !touching && was_touching {
         contact_sim.sim_flags |= contact_flags::SIM_STOPPED_TOUCHING;
-        world.task_contexts[0]
-            .contact_state_bit_set
-            .set_bit(contact_id as u32);
+        task.contact_state_bit_set.set_bit(contact_id as u32);
     }
 
     for i in 0..contact_sim.manifold.point_count as usize {
@@ -321,59 +293,82 @@ fn remove_non_touching_contact(world: &mut World, set_index: i32, local_index: i
 
 /// Narrow-phase collision. (b2Collide)
 pub(super) fn collide(world: &mut World, _context: &StepContext) {
-    // gather contacts into a single array for easier iteration; the order is
-    // graph colors then the awake set, matching the C gather. Size the buffer
-    // up front from the same counts the loops use, mirroring the C's single
-    // b2StackAlloc( contactCount * ... ) (physics_world.c b2Collide).
-    let mut contact_count = world.solver_sets[AWAKE_SET as usize].contact_sims.len();
-    for color_index in 0..GRAPH_COLOR_COUNT {
-        contact_count += world.constraint_graph.colors[color_index as usize]
-            .contact_sims
-            .len();
+    let update = ContactUpdateContext::new(world);
+    let capacity = world.contact_id_pool.id_capacity() as u32;
+    let (head_sets, tail) = world.solver_sets.split_at_mut(AWAKE_SET as usize);
+    let (awake, sleeping_sets) = tail.split_first_mut().unwrap();
+    let phase = NarrowPhase {
+        head_sets,
+        sleeping_sets,
+        awake_body_sims: &awake.body_sims,
+        bodies: &world.bodies,
+        shapes: &world.shapes,
+        contact_recycle_distance: world.contact_recycle_distance,
+        update,
+    };
+    let colors = &mut world.constraint_graph.colors[..GRAPH_COLOR_COUNT as usize];
+    let count =
+        awake.contact_sims.len() + colors.iter().map(|c| c.contact_sims.len()).sum::<usize>();
+    let tasks = &mut world.task_contexts;
+    for task in tasks.iter_mut() {
+        task.recycled_contact_count = 0;
     }
-    let mut locations: Vec<ContactSimLocation> = Vec::with_capacity(contact_count);
-    for color_index in 0..GRAPH_COLOR_COUNT {
-        let count = world.constraint_graph.colors[color_index as usize]
-            .contact_sims
-            .len();
-        for local_index in 0..count as i32 {
-            locations.push(ContactSimLocation {
-                color_index,
-                local_index,
-            });
-        }
-    }
-    {
-        let count = world.solver_sets[AWAKE_SET as usize].contact_sims.len();
-        for local_index in 0..count as i32 {
-            locations.push(ContactSimLocation {
-                color_index: NULL_INDEX,
-                local_index,
-            });
-        }
-    }
-
-    if locations.is_empty() {
+    if count == 0 {
         return;
     }
-
-    // Contact bit set on ids because contact locations are unstable as they
-    // move between touching and not touching.
-    let contact_id_capacity = world.contact_id_pool.id_capacity();
-    {
-        let task_context = &mut world.task_contexts[0];
-        task_context
-            .contact_state_bit_set
-            .set_bit_count_and_clear(contact_id_capacity as u32);
-        task_context.recycled_contact_count = 0;
+    // Preserve host callback order and thread affinity when pre-solve is installed.
+    let n = if update.pre_solve_fcn.is_some() || update.manifold_pre_solve_fcn.is_some() {
+        1
+    } else {
+        tasks.len().min(count.div_ceil(1024))
+    };
+    for task in &mut tasks[..n] {
+        task.contact_state_bit_set.set_bit_count_and_clear(capacity);
     }
-
-    // (b2CollideTask over the whole range on one worker)
-    let update_context = ContactUpdateContext::new(world);
-    for &location in &locations {
-        collide_contact(world, location, &update_context);
+    let arrays = colors
+        .iter_mut()
+        .map(|c| c.contact_sims.as_mut_slice())
+        .chain(std::iter::once(awake.contact_sims.as_mut_slice()));
+    if n == 1 {
+        for contact in arrays.flatten() {
+            collide_contact(&phase, contact, &mut tasks[0]);
+        }
+    } else {
+        // Partition at most n-1 times across all arrays. No contact copies or
+        // per-contact location list. Each task owns its transition bit set.
+        let size = count.div_ceil(n);
+        let mut jobs: Vec<Vec<&mut [ContactSim]>> = (0..n).map(|_| Vec::new()).collect();
+        let mut start = 0;
+        for mut array in arrays {
+            while !array.is_empty() {
+                let take = array.len().min(size - start % size);
+                let (part, rest) = array.split_at_mut(take);
+                jobs[start / size].push(part);
+                start += take;
+                array = rest;
+            }
+        }
+        let run = |ranges: Vec<&mut [ContactSim]>, task: &mut super::TaskContext| {
+            for contact in ranges.into_iter().flatten() {
+                collide_contact(&phase, contact, task);
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut work = jobs.into_iter().zip(tasks.iter_mut());
+            let (first, task) = work.next().unwrap();
+            for (ranges, task) in work {
+                scope.spawn(move || run(ranges, task));
+            }
+            run(first, task);
+        });
+        world.task_count += n as i32;
+        let (first, rest) = tasks[..n].split_first_mut().unwrap();
+        for task in rest {
+            first
+                .contact_state_bit_set
+                .in_place_union(&task.contact_state_bit_set);
+        }
     }
-
     // Serially update contact state. Process contact state changes, iterating
     // over set bits.
     let end_event_array_index = world.end_event_array_index as usize;

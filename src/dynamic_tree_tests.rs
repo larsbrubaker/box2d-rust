@@ -294,3 +294,26 @@ fn tree_grid_movement() {
 
     tree.destroy();
 }
+
+#[test]
+fn batched_refit_shrinks_ancestors_and_preserves_proxy_ids() {
+    let mut t = DynamicTree::new(4);
+    let ids: Vec<_> = (0..17)
+        .map(|i| t.create_proxy(aabb(i as f32, 0., i as f32 + 1., 1.), 1, i))
+        .collect();
+    t.mark_proxy_moved(ids[0], aabb(3., 2., 4., 3.));
+    t.mark_proxy_moved(ids[16], aabb(3., -2., 4., -1.));
+    t.mark_proxy_moved(ids[0], aabb(4., 2., 5., 3.));
+    t.refit();
+    assert_eq!(t.root_bounds(), aabb(1., -2., 16., 3.));
+    let mut moved = t.gather_moved_proxies();
+    moved.sort_unstable();
+    assert_eq!(moved, [ids[0], ids[16]]);
+    t.validate();
+    t.rebuild(false);
+    t.validate_no_enlarged();
+    assert!(t.gather_moved_proxies().is_empty());
+    for (i, id) in ids.into_iter().enumerate() {
+        assert_eq!(t.user_data(id), i as u64);
+    }
+}

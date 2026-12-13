@@ -245,7 +245,7 @@ pub fn time_of_impact(input: &ToiInput) -> ToiOutput {
     // Setup target distance and tolerance
     let slop = linear_slop();
     let total_radius = proxy_a.radius + proxy_b.radius;
-    let target = max_float(slop, total_radius - slop);
+    let target = max_float(slop, total_radius);
     let tolerance = 0.25 * slop;
     debug_assert!(target > tolerance);
 

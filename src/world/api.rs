@@ -2,14 +2,7 @@
 // enable flags, tuning setters, counters, callbacks, explosions, and the
 // static-tree rebuild. World queries (overlap/cast) live in query.rs.
 //
-// Omitted relative to C, all consequences of the registry-less, serial port:
-// - b2CreateWorld/b2DestroyWorld map to World::new and drop.
-// - b2World_SetWorkerCount / GetWorkerCount: the solver is serial; the world
-//   always has exactly one worker context.
-// - b2World_StartRecording / StopRecording: the recording subsystem is not
-//   ported yet.
-// - b2World_Draw / b2World_DumpMemoryStats: debug drawing and allocation
-//   tracking are deferred.
+// Worlds own their worker contexts and are dropped by their Rust owner.
 //
 // SPDX-FileCopyrightText: 2023 Erin Catto
 // SPDX-License-Identifier: MIT

@@ -265,6 +265,7 @@ impl DynamicTree {
                 self.leaf_centers[leaf_count] = aabb_center(node.aabb);
                 leaf_count += 1;
 
+                self.nodes[node_index as usize].flags &= !ENLARGED_NODE;
                 // Detach
                 self.nodes[node_index as usize].parent = NULL_INDEX;
             } else {
