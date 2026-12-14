@@ -10,6 +10,11 @@ engine, including cross-platform deterministic math.
 
 ## Interactive Demo
 
+[Download Box2D Studio](https://github.com/larsbrubaker/box2d-rust/releases/latest)
+for macOS, Windows or Linux, or choose **Install** in
+[Rust Apps Launcher](https://github.com/larsbrubaker/Launcher/releases/latest) v0.1.5 or newer.
+The desktop packages run without Rust or Git.
+
 **[Try it in your browser — no installation required](https://larsbrubaker.github.io/box2d-rust/)**
 
 [![box2d-rust demo](readme_hero.jpg)](https://larsbrubaker.github.io/box2d-rust/)
