@@ -60,7 +60,9 @@ generation, collision updates, tree rebuilds, island splitting, solver batches,
 body finalization, continuous collision and sensor queries. Results are applied
 in deterministic order. Pre-solve callbacks stay on the calling thread.
 The caller can advance the phases with `world_begin_step` and
-`world_continue_step`. Browser builds run on the host thread. Contact kernels
+`world_continue_step`. Studio uses up to eight threads on browsers with
+cross-origin isolation and shared memory. Other browsers use the serial build.
+Contact kernels
 use SSE2, AVX2, NEON or WASM SIMD128 where available, with a portable fallback.
 
 ### WASM targets
@@ -173,8 +175,6 @@ directories alongside box2d-rust. Build with a recent stable Rust toolchain.
 ```sh
 cargo run --release --manifest-path demo/native/Cargo.toml
 cargo test --manifest-path demo/native/Cargo.toml
-rustup target add wasm32-unknown-unknown
-./run_demo.sh   # Windows uses run_demo.cmd
 ```
 
 Append `--features double-precision` to the native run or test command for
@@ -183,7 +183,9 @@ serial WASM variants. Install Bash, Python 3 and these build dependencies.
 
 ```sh
 rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src
+rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.127 --locked
+./run_demo.sh   # Windows uses run_demo.cmd
 ```
 
 Use Rust 1.97.1 for the serial WASM build to match CI. GitHub Pages builds Studio on pushes to main.
