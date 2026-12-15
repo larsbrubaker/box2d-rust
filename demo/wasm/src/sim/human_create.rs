@@ -12,7 +12,7 @@ use box2d_rust::collision::Capsule;
 use box2d_rust::debug_draw::HexColor;
 use box2d_rust::geometry::make_polygon;
 use box2d_rust::hull::compute_hull;
-use box2d_rust::math_functions::{offset_pos, to_pos, Vec2, PI};
+use box2d_rust::math_functions::{offset_pos, Vec2, PI};
 use box2d_rust::shape::{create_capsule_shape, create_polygon_shape};
 use box2d_rust::types::{default_body_def, default_shape_def, BodyType};
 use wasm_bindgen::prelude::*;
@@ -34,8 +34,35 @@ impl SimWorld {
         colorize: bool,
         user_data: u32,
     ) -> usize {
+        self.create_human_at(
+            x.into(),
+            y.into(),
+            scale,
+            friction_torque,
+            hertz,
+            damping_ratio,
+            group_index,
+            colorize,
+            user_data,
+        )
+    }
+    pub fn create_human_at(
+        &mut self,
+        x: f64,
+        y: f64,
+        scale: f32,
+        friction_torque: f32,
+        hertz: f32,
+        damping_ratio: f32,
+        group_index: i32,
+        colorize: bool,
+        user_data: u32,
+    ) -> usize {
         let human_index = self.human_alloc_slot();
-        let position = to_pos(Vec2 { x, y });
+        let position = box2d_rust::Pos {
+            x: x as _,
+            y: y as _,
+        };
 
         // Initialize bones (human.c:18-28)
         {

@@ -312,6 +312,12 @@ fn query_oracle() {
     for frame in 0..5 {
         a.run(&mut s);
         let (nodes, leaves) = match (DEBUG, frame) {
+            (true, 0) if cfg!(feature = "double-precision") => (12253, 2209),
+            (true, _) if cfg!(feature = "double-precision") => (12260, 2215),
+            (false, _) if cfg!(feature = "double-precision") => (
+                if frame == 0 { 257286 } else { 257169 },
+                [23198, 23191, 23189, 23191, 23192][frame],
+            ),
             (true, 0) => (12275, 2201),
             (true, _) => (12282, 2207),
             (false, 0) => (257233, 23172),

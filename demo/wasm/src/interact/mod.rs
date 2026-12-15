@@ -80,10 +80,13 @@ impl MouseGrab {
     }
 
     /// Begin a grab at world point `(x, y)`. Returns true if a dynamic body was grabbed.
-    pub fn begin(&mut self, world: &mut World, x: f32, y: f32) -> bool {
+    pub fn begin(&mut self, world: &mut World, x: f64, y: f64) -> bool {
         self.end(world);
 
-        let p = m::to_pos(Vec2 { x, y });
+        let p = Pos {
+            x: x as _,
+            y: y as _,
+        };
         self.mouse_point = p;
 
         // Tiny AABB around the click (sample.cpp QueryContext).
@@ -147,9 +150,12 @@ impl MouseGrab {
         true
     }
 
-    pub fn move_to(&mut self, x: f32, y: f32) {
+    pub fn move_to(&mut self, x: f64, y: f64) {
         if self.mouse_joint_id.is_non_null() {
-            self.mouse_point = m::to_pos(Vec2 { x, y });
+            self.mouse_point = Pos {
+                x: x as _,
+                y: y as _,
+            };
         }
     }
 

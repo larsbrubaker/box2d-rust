@@ -132,7 +132,10 @@ impl SimWorld {
 
         world_cast_ray(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             Vec2 { x: tx, y: ty },
             filter,
             |shape_id, point, normal, fraction| {
@@ -141,7 +144,14 @@ impl SimWorld {
                 }
                 collect_hit(
                     &mut raw,
-                    (fraction, point.x, point.y, normal.x, normal.y, shape_id),
+                    (
+                        fraction,
+                        point.x as f32,
+                        point.y as f32,
+                        normal.x,
+                        normal.y,
+                        shape_id,
+                    ),
                     mode,
                 )
             },
@@ -172,7 +182,10 @@ impl SimWorld {
 
         world_cast_shape(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             &proxy,
             Vec2 { x: tx, y: ty },
             filter,
@@ -182,7 +195,14 @@ impl SimWorld {
                 }
                 collect_hit(
                     &mut raw,
-                    (fraction, point.x, point.y, normal.x, normal.y, shape_id),
+                    (
+                        fraction,
+                        point.x as f32,
+                        point.y as f32,
+                        normal.x,
+                        normal.y,
+                        shape_id,
+                    ),
                     mode,
                 )
             },
@@ -202,7 +222,10 @@ impl SimWorld {
         let ignored = self.ignored_shapes();
         world_overlap_shape(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             &proxy,
             default_query_filter(),
             |shape_id| {

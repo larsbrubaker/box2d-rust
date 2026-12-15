@@ -69,7 +69,9 @@ impl Studio {
                 }
             }
             Hertz => s.set_hertz((5. + 235. * f).round()),
-            Workers => s.set_worker_count(count),
+            Workers => s.set_worker_count(
+                1 + ((box2d_rust::tasks::worker_limit() - 1) as f32 * f).round() as i32,
+            ),
             Recycle => s.set_recycle_distance(0.1 * f),
             Sleep => s.set_sleeping(!s.sleep_enabled()),
             Warm => s.set_warm_starting(!s.is_warm_starting_enabled()),

@@ -13,6 +13,10 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 impl SimWorld {
+    pub fn can_record(&self) -> bool {
+        box2d_rust::recording::world_supports_recording(&self.world)
+    }
+
     /// Start recording this world into an op-stream buffer seeded with a
     /// world snapshot. Returns false if a session is already active.
     pub fn start_recording(&mut self) -> bool {
@@ -214,7 +218,7 @@ impl SimPlayer {
     }
 
     /// Left-click pick: returns [kind, body_ord, slot]. Miss clears to none.
-    pub fn pick_at(&mut self, x: f32, y: f32) -> Vec<i32> {
+    pub fn pick_at(&mut self, x: f64, y: f64) -> Vec<i32> {
         self.sel = pick_at(&mut self.player, x, y);
         vec![self.sel.kind, self.sel.body_ordinal, self.sel.slot]
     }
@@ -231,9 +235,21 @@ impl SimPlayer {
 
     /// Run `b2World_Draw` plus selection highlight / selected query overlay.
     pub fn collect_draw(&mut self, lower_x: f32, lower_y: f32, upper_x: f32, upper_y: f32) {
+        self.collect_relative(lower_x, lower_y, upper_x, upper_y, 0., 0.);
+    }
+    pub fn collect_relative(
+        &mut self,
+        lower_x: f32,
+        lower_y: f32,
+        upper_x: f32,
+        upper_y: f32,
+        ox: f64,
+        oy: f64,
+    ) {
         let mut collected = collect_world_draw(
             self.player.world_mut(),
             [lower_x, lower_y, upper_x, upper_y],
+            [ox, oy],
         );
         if self.sel.kind != SEL_NONE {
             draw_selection(&self.player, &self.sel, &mut collected);

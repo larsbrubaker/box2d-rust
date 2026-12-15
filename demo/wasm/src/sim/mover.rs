@@ -78,7 +78,10 @@ impl SimWorld {
 impl SimWorld {
     /// Place the capsule character mover (`sample_character.cpp:71`).
     pub fn mover_spawn(&mut self, x: f32, y: f32) {
-        self.mover_position = Pos { x, y };
+        self.mover_position = Pos {
+            x: x as _,
+            y: y as _,
+        };
         self.mover_velocity = VEC2_ZERO;
         self.mover_reset_state();
     }
@@ -126,10 +129,13 @@ impl SimWorld {
     /// Kick debris in a circle under the mover (`sample_character.cpp:481-491`).
     pub fn mover_kick(&mut self) {
         let capsule = mover_capsule();
-        let origin = Pos {
-            x: self.mover_position.x,
-            y: self.mover_position.y + capsule.center1.y - 3.0 * capsule.radius,
-        };
+        let origin = box2d_rust::math_functions::offset_pos(
+            self.mover_position,
+            Vec2 {
+                x: 0.,
+                y: capsule.center1.y - 3.0 * capsule.radius,
+            },
+        );
         let radius = 0.5f32;
         let proxy = make_proxy(&[VEC2_ZERO], radius);
         let filter = QueryFilter {
@@ -155,7 +161,7 @@ impl SimWorld {
             };
             body_apply_linear_impulse_to_center(&mut self.world, body_id, impulse, true);
         }
-        self.mover_kick_draw = vec![origin.x, origin.y, radius];
+        self.mover_kick_draw = vec![origin.x as f32, origin.y as f32, radius];
     }
 
     /// Clear one-shot kick draw after the frame paints it.
@@ -188,8 +194,8 @@ impl SimWorld {
     pub fn mover_update(&mut self, dt: f32, throttle: f32, jump_held: bool) -> Vec<f32> {
         if dt <= 0.0 {
             return vec![
-                self.mover_position.x,
-                self.mover_position.y,
+                self.mover_position.x as f32,
+                self.mover_position.y as f32,
                 self.mover_velocity.x,
                 self.mover_velocity.y,
                 if self.mover_on_ground { 1.0 } else { 0.0 },
@@ -212,8 +218,8 @@ impl SimWorld {
         self.solve_move(dt, throttle);
 
         vec![
-            self.mover_position.x,
-            self.mover_position.y,
+            self.mover_position.x as f32,
+            self.mover_position.y as f32,
             self.mover_velocity.x,
             self.mover_velocity.y,
             if self.mover_on_ground { 1.0 } else { 0.0 },
@@ -363,10 +369,10 @@ impl SimWorld {
         self.mover_pogo_draw.clear();
         let delta = mul_sv(cast_fraction, translation);
         self.mover_pogo_draw.extend_from_slice(&[
-            origin.x,
-            origin.y,
-            origin.x + delta.x,
-            origin.y + delta.y,
+            origin.x as f32,
+            origin.y as f32,
+            origin.x as f32 + delta.x,
+            origin.y as f32 + delta.y,
             if cast_hit { 1. } else { 0. },
             self.mover_pogo_shape as f32,
             if self.mover_pogo_shape == PogoShape::Circle as i32 {

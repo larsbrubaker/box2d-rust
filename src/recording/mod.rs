@@ -38,6 +38,7 @@ pub use player::*;
 pub use player_queries::{RecQueryHit, RecQueryInfo, RecQueryType};
 pub use snapshot::*;
 pub use snapshot_world::*;
+pub use upstream::export_upstream;
 pub use write::*;
 
 /// FNV-1a 64-bit initial value. (B2_SNAP_FNV_INIT)

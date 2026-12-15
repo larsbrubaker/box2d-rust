@@ -18,7 +18,7 @@ use box2d_rust::joint::{
     joint_get_constraint_torque, joint_get_type, joint_is_valid, JointType,
 };
 use box2d_rust::math_functions as m;
-use box2d_rust::math_functions::{Aabb, Pos, Vec2, WorldTransform};
+use box2d_rust::math_functions::{Aabb, Vec2, WorldTransform};
 use box2d_rust::prismatic_joint::prismatic_joint_get_translation;
 use box2d_rust::recording::{RecPlayer, RecQueryType};
 use box2d_rust::revolute_joint::revolute_joint_get_angle;
@@ -114,8 +114,11 @@ fn find_body_ordinal(player: &RecPlayer, body: BodyId) -> i32 {
 }
 
 /// Pick a shape at a world point. Returns [kind, body_ord, slot]; miss clears.
-pub fn pick_at(player: &mut RecPlayer, x: f32, y: f32) -> Selection {
-    let p = m::to_pos(Vec2 { x, y });
+pub fn pick_at(player: &mut RecPlayer, x: f64, y: f64) -> Selection {
+    let p = m::Pos {
+        x: x as _,
+        y: y as _,
+    };
     let d = Vec2 { x: 0.001, y: 0.001 };
     let aabb = Aabb {
         lower_bound: Vec2 { x: -d.x, y: -d.y },
@@ -513,10 +516,7 @@ fn draw_body_contacts(world: &World, body: BodyId, draw: &mut CollectingDraw) {
         for j in 0..mfold.point_count as usize {
             let point = m::offset_pos(pos_a, mfold.points[j].anchor_a);
             draw.draw_point(point, 6.0, HexColor::ORANGE);
-            let end = Pos {
-                x: point.x + 0.3 * mfold.normal.x,
-                y: point.y + 0.3 * mfold.normal.y,
-            };
+            let end = m::offset_pos(point, m::mul_sv(0.3, mfold.normal));
             draw.draw_line(point, end, HexColor::ORANGE);
         }
     }

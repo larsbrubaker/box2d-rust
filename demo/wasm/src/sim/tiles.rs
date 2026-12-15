@@ -7,7 +7,7 @@ use box2d_rust::{
     chain_builder::compute_chains,
     constants::linear_slop,
     geometry::make_offset_box,
-    math_functions::{make_rot, to_pos, Vec2},
+    math_functions::{make_rot, Vec2},
     shape::{create_chain, create_polygon_shape},
     types::{
         default_body_def, default_chain_def, default_shape_def, default_surface_material, BodyType,
@@ -145,9 +145,15 @@ impl SimWorld {
         let mut def = default_body_def();
         def.type_ = BodyType::Dynamic;
         def.allow_fast_rotation = true;
-        let pivots = [(x - scale, y + 0.35 * scale), (x + scale, y + 0.4 * scale)];
+        let pivots = [
+            (x - scale, f64::from(y) + f64::from(0.35 * scale)),
+            (x + scale, f64::from(y) + f64::from(0.4 * scale)),
+        ];
         let wheels = pivots.map(|(x, y)| {
-            def.position = to_pos(Vec2 { x, y });
+            def.position = box2d_rust::Pos {
+                x: x as _,
+                y: y as _,
+            };
             let b = create_body(&mut self.world, &def);
             let wheel = self.track_body(b);
             self.attach_circle_mat(wheel, 0., 0., 0.4 * scale, 2. / scale, 1.5, 0., 0.1, 0.);
@@ -155,10 +161,10 @@ impl SimWorld {
         });
         let joints = [0, 1].map(|i| {
             let (px, py) = pivots[i];
-            self.add_wheel_joint(
+            self.add_wheel_joint_at(
                 chassis,
                 wheels[i],
-                px,
+                px.into(),
                 py,
                 0.,
                 1.,
@@ -184,7 +190,12 @@ impl SimWorld {
         let h = 0.5 * std::f32::consts::TAU * scale / 7.;
         let mut angle = 0f32;
         let parts: [_; 7] = std::array::from_fn(|_| {
-            let id = self.add_body(x + scale * angle.cos(), y + scale * angle.sin(), angle, 2);
+            let id = self.add_body_at(
+                f64::from(x) + f64::from(scale * angle.cos()),
+                f64::from(y) + f64::from(scale * angle.sin()),
+                angle,
+                2,
+            );
             self.attach_capsule(id, 0., -h, 0., h, 0.25 * scale, 1., 0.3, 0.);
             let part = (id, angle);
             angle += delta;

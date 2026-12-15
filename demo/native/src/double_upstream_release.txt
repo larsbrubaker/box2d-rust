@@ -1,0 +1,19 @@
+2db7ba755be9eee8 02e49adbd5f1a7dc Benchmark/Barrel
+69e7d8c591d69dfd e809e9bd039dda29 Benchmark/Buoyancy
+0c5eba1e9c55b168 29af6f261fc4a451 Benchmark/Cast
+13a5a11f82108919 ac4d65ac11dd93ef Benchmark/Compounds
+4f824e638805974a 5c98b238d25bb0b4 Benchmark/CreateDestroy
+b072556005a0cfa9 99a7a48cc9dd69cf Benchmark/Joint Grid
+d56599393313d4cb b0741be3653bffa1 Benchmark/Junkyard
+901a809be4e888aa 55c41fa805c6b915 Benchmark/Large Compounds
+c6c3107d7d99b9e4 500e20e662db1bb2 Benchmark/Large Pyramid
+b000b2ee83fecadd a34e48423c867124 Benchmark/Many Pyramids
+911975e74abc899b fc00f0de00e27eff Benchmark/Many Tumblers
+49e2249f239ce3e7 5db346589e20a0f7 Benchmark/Queries
+ab218dd35b0ad4f8 c03bafdadc740a14 Benchmark/Rain
+9d378c240df301d0 af87359e36b09dc1 Benchmark/Sleep
+3c2d2354bff27ff4 b3db9c524690ee65 Benchmark/Smash
+9b132fd5940138bb db8ae6a2d0f03c1c Benchmark/Spinner
+ade302520d067839 8d3270ebda85b735 Benchmark/Tumbler
+4dd036be3da6d283 628d489b16ba8eeb Benchmark/Washer
+74db086b8183206c deb26eaddd60cd2a World/Tiles

@@ -36,13 +36,17 @@ impl Tiles {
             let center = (i as f32 + 0.5) * 40. + start;
             match i % 3 {
                 0 => {
-                    let mut x = center - 3.;
+                    let mut x = f64::from(center - 3.);
                     for _ in 0..10 {
                         for j in 0..5 {
-                            let id = s.add_body(x, 10. + j as f32 * 0.5, 0., 2);
+                            let id = s.add_body_at(x, 10. + j as f64 * 0.5, 0., 2);
                             s.attach_box(id, 0.3, 0.2, 0., 0., 0., 1., 0.6, 0.);
                         }
-                        x += 0.6;
+                        x += f64::from(0.6f32);
+                        #[cfg(not(feature = "double-precision"))]
+                        {
+                            x = f64::from(x as f32);
+                        }
                     }
                 }
                 1 => {

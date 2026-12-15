@@ -93,6 +93,12 @@ impl Studio {
     }
     pub(super) fn open_recording(&mut self, data: &[u8], fit: bool) {
         if let Some(player) = SimPlayer::open(data) {
+            #[cfg(target_arch = "wasm32")]
+            let player = {
+                let mut player = player;
+                player.set_workers(box2d_rust::tasks::worker_limit());
+                player
+            };
             if fit {
                 let b = player.metadata().bounds;
                 let (a, z) = (b.lower_bound, b.upper_bound);
@@ -118,7 +124,8 @@ impl Studio {
             self.sample.replay = Some(player);
             self.seek(0);
         } else {
-            self.sample.info = "Unable to open recording".into();
+            self.sample.info =
+                "Cannot open recording. Check the file and position precision.".into();
         }
     }
 }

@@ -13,8 +13,8 @@ use box2d_rust::{
 
 impl SimWorld {
     pub fn gate(&mut self, far: bool) {
-        let origin = if far { 1_000_000. } else { 0. };
-        let g = self.add_body(origin, 0., 0., 0);
+        let origin: f64 = if far { 1_000_000. } else { 0. };
+        let g = self.add_body_at(origin, 0., 0., 0);
         let ground = self.body_id_at(g);
         let mut chain = default_chain_def();
         chain.is_loop = true;
@@ -29,7 +29,7 @@ impl SimWorld {
         let x0 = origin - 4.25;
         let mut prev = g;
         for (i, (x, y)) in [(x0, 9.75), (x0 + 2., 10.75)].into_iter().enumerate() {
-            let gear = self.add_body(x, y, 0., 2);
+            let gear = self.add_body_at(x, y, 0., 2);
             let b = self.body_id_at(gear);
             let mut shape = default_shape_def();
             shape.material.friction = 0.1;
@@ -59,7 +59,7 @@ impl SimWorld {
                 q = mul_rot(step, q);
             }
             if i == 0 {
-                self.add_revolute_joint(
+                self.add_revolute_joint_at(
                     g,
                     gear,
                     x,
@@ -76,7 +76,7 @@ impl SimWorld {
                     false,
                 );
             } else {
-                let follower = self.add_revolute_joint(
+                let follower = self.add_revolute_joint_at(
                     g,
                     gear,
                     x,
@@ -96,8 +96,8 @@ impl SimWorld {
             }
             prev = gear;
         }
-        let x = x0 + 2. + (1. + 2. * 0.09 + 0.03);
-        let mut y = 10.75 - 0.07;
+        let x = x0 + 2. + f64::from(1f32 + 2. * 0.09 + 0.03);
+        let mut y = 10.75 - f64::from(0.07f32);
         let mut shape = default_shape_def();
         shape.density = 2.;
         shape.material.custom_color = 0xb0c4de;
@@ -107,14 +107,14 @@ impl SimWorld {
             radius: 0.05,
         };
         for _ in 0..40 {
-            let id = self.add_body(x, y, 0., 2);
+            let id = self.add_body_at(x, y, 0., 2);
             let b = self.body_id_at(id);
             create_capsule_shape(&mut self.world, b, &shape, &cap);
-            self.add_revolute_joint(
+            self.add_revolute_joint_at(
                 prev,
                 id,
                 x,
-                y + 0.07,
+                y + f64::from(0.07f32),
                 false,
                 0.,
                 0.,
@@ -127,16 +127,19 @@ impl SimWorld {
                 false,
             );
             prev = id;
-            y -= 2. * 0.07;
+            y -= f64::from(2. * 0.07f32);
+            if !box2d_rust::core::is_double_precision() {
+                y = f64::from(y as f32);
+            }
         }
-        let y = 10.75 - (2. * 40. * 0.07 + 1.5);
-        let door = self.add_body(x, y, 0., 2);
+        let y = 10.75 - f64::from(2. * 40. * 0.07f32 + 1.5);
+        let door = self.add_body_at(x, y, 0., 2);
         let b = self.body_id_at(door);
         let mut shape = default_shape_def();
         shape.material.friction = 0.1;
         shape.material.custom_color = 0x008b8b;
         create_polygon_shape(&mut self.world, b, &shape, &make_box(0.15, 1.5));
-        self.add_revolute_joint(
+        self.add_revolute_joint_at(
             prev,
             door,
             x,
@@ -152,12 +155,12 @@ impl SimWorld {
             0.,
             false,
         );
-        self.add_prismatic_joint(
+        self.add_prismatic_joint_at(
             g, door, x, y, 0., 1., false, 0., 0., true, 0., 0.2, false, 0., 0., true,
         );
     }
-    pub fn gate_gravel(&mut self, x: f32, y: f32, points: &[f32], radius: f32, color: usize) {
-        let id = self.add_body(x, y, 0., 2);
+    pub fn gate_gravel(&mut self, x: f64, y: f32, points: &[f32], radius: f32, color: usize) {
+        let id = self.add_body_at(x, y.into(), 0., 2);
         let b = self.body_id_at(id);
         let verts: Vec<_> = points
             .chunks_exact(2)

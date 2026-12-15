@@ -16,7 +16,10 @@ The catalog test compares the group and title of every registration against
 the C++ samples. The simulation test opens all 155 entries and advances 120
 ticks, checking finite transforms or the output of world-free geometry demos.
 Run `cargo test --release --manifest-path demo/native/Cargo.toml upstream_`
-to check the larger release scenes as well.
+to check the larger release scenes as well. Repeat both commands with
+`--features double-precision` for the independent double-precision fixtures.
+Set `BOX2D_EXPORT_DIR` to an existing directory when running the export_catalog
+test to retain upstream replay files for external verification.
 
 The fixtures in `src/upstream.rs` and its accompanying text files come from
 a separate headless build of upstream 1b7aa84. Neither Studio nor the Rust
@@ -68,19 +71,36 @@ interactive controls, and additional scene builders.
   recording on the viewport to reopen it. The viewer includes object and
   query inspection, looping, playback speed and cancellable seek indexing.
 - Open Solver to adjust the simulation rate, substeps, restitution iterations,
-  contact recycling and native worker count. You can toggle sleeping, warm
+  contact recycling and worker count. You can toggle sleeping, warm
   starting, continuous collision and bounce propagation.
 
 ## Compatibility
 
-Studio uses AGG GUI controls, single precision and a desktop viewport of at
-least 960 by 610 pixels. The browser runs on one thread. Native builds can
-use up to 32 workers. The engine also supports double precision.
+Studio uses AGG GUI controls and targets a viewport of at least 960 by 610
+pixels. Build native Studio with double-precision world positions using
+`cargo run --release --manifest-path demo/native/Cargo.toml --features double-precision`.
+Omit the feature for single precision. Native builds support up to 32 workers.
 
-Native and browser builds exchange Rust recordings (format 3.4, snapshot 3)
-of the same position precision. These store physics operations and world
-state. They do not save the editor layout. The Rust reader also accepts
-matching-precision upstream Box2D 4.1 recordings with a supported 64-bit
-little-endian snapshot 15 layout, with or without validation enabled.
-Studio always writes the Rust format, which the C viewer cannot open.
-Upstream refuses to record worlds with custom filtering or pre-solve callbacks.
+On the web, use Solver to restart the current scene in the other precision.
+Restarting discards unsaved state. URLs accept `?precision=double` or
+`?precision=single`. Direct links to Far Gate, Far Pyramid and Far Ragdolls
+default to double precision. Other scenes default to single precision.
+
+The browser uses up to eight threads including the main thread. A scoped
+service worker supplies cross-origin isolation on GitHub Pages and can reload
+the page once. If shared memory or worker startup is unavailable, Studio loads
+the serial build. Use `?threads=1` to force serial execution. JavaScript handles
+browser startup and worker creation. Rust schedules and runs the physics.
+
+Save writes Rust recordings (format 3.4, snapshot 3). They store physics
+operations and world state and can move between native and WASM builds of
+the same precision. The replay panel also offers Box2D 4.1 export for
+the 64-bit little-endian snapshot 15 layout at upstream 1b7aa84. Choose the
+validation variant if the receiving build enables validation. Match the
+position precision in both programs. Studio can read both variants.
+Rust-only features such as linear motion locks or disabling speculative
+collision cannot be represented in the upstream format.
+
+Recording is unavailable in worlds that rely on custom filtering or pre-solve
+callbacks. This affects Dynamic Mover, Ghost Culling, Sensor (Benchmark) and
+Custom Filter. The callback code cannot be reconstructed from the file.

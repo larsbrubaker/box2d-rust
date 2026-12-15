@@ -109,11 +109,40 @@ impl Studio {
                 self.policy_drag = Some((budget, x));
                 self.adjust_policy(budget, x, self.mouse.x);
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Action::Workers => {
                 if let Some(p) = &mut self.sample.replay {
                     let f = ((self.mouse.x - 249.) / 116.).clamp(0., 1.);
-                    p.set_workers((32. * f).round() as i32);
+                    p.set_workers(
+                        1 + ((box2d_rust::tasks::worker_limit() - 1) as f64 * f).round() as i32,
+                    );
+                }
+            }
+            Action::ExportUpstream(validation) => {
+                if let Some(player) = &self.sample.replay {
+                    self.sample.info = match box2d_rust::recording::export_upstream(
+                        player.recording_bytes(),
+                        validation,
+                    ) {
+                        Some(data) => playback::save(&data).unwrap_or_else(|| "Save failed".into()),
+                        None => "Unsupported Box2D 4.1 operation. Use Save for Rust format.".into(),
+                    };
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            Action::ChangePrecision => {
+                if let Some(window) = web_sys::window() {
+                    let target = if cfg!(feature = "double-precision") {
+                        "single"
+                    } else {
+                        "double"
+                    };
+                    let url = web_sys::Url::new(&window.location().href().unwrap_or_default());
+                    if let Ok(url) = url {
+                        let params = url.search_params();
+                        params.set("precision", target);
+                        params.set("scene", &format!("{}/{}", GROUPS[self.group], self.name()));
+                        let _ = window.location().set_href(&url.href());
+                    }
                 }
             }
             Action::Export => {

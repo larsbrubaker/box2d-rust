@@ -6,6 +6,12 @@ impl Studio {
         let h = self.bounds.height;
         if let Some(player) = &self.sample.replay {
             let at = player.frame();
+            let mode = if cfg!(feature = "double-precision") {
+                "Double precision"
+            } else {
+                "Single precision"
+            };
+            text(c, 249., h - 223., 12., p.sub, mode);
             let end = player.frame_count();
             for (i, (label, target)) in [("|<", 0), ("<", at - 1), (">", at + 1), (">|", end)]
                 .into_iter()
@@ -44,7 +50,6 @@ impl Studio {
                 )
             };
             text(c, 249., 102., 12., p.text, &label);
-            #[cfg(not(target_arch = "wasm32"))]
             button!(
                 249.,
                 h - 164.,
@@ -65,6 +70,22 @@ impl Studio {
                 },
                 Action::BuildKeys,
                 self.indexing.is_some()
+            );
+            button!(
+                249.,
+                h - 202.,
+                116.,
+                "Save C 4.1",
+                Action::ExportUpstream(false),
+                false
+            );
+            button!(
+                376.,
+                h - 202.,
+                130.,
+                "C + validation",
+                Action::ExportUpstream(true),
+                false
             );
             let count = ((h - 542.) / 34.).max(1.) as usize;
             let (offset, rows) =

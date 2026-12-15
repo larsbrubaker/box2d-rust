@@ -230,9 +230,9 @@ impl DynamicMover {
             true,
         );
         for (i, (x, amp, rate)) in [(127., 5.5, 0.5), (144., 4.5, 0.8)].into_iter().enumerate() {
-            s.set_target_transform(
+            s.set_target_transform_at(
                 self.platforms[i],
-                amp * (rate * self.time).sin() + x,
+                f64::from(amp * (rate * self.time).sin()) + x,
                 14.,
                 0.,
                 h,
@@ -286,7 +286,7 @@ impl DynamicMover {
                 },
             );
             let d = if hit.hit { hit.fraction * len } else { len };
-            lines.push([o.x, o.y, o.x, o.y - d]);
+            lines.push([o.x as f32, o.y as f32, o.x as f32, o.y as f32 - d]);
             if hit.hit && (d - REST).abs() < best {
                 best = (d - REST).abs();
                 self.hit = hit;

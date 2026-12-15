@@ -239,7 +239,7 @@ impl Sample {
                     s.body_set_name(id, label);
                     s.enable_body_sleep(id, false);
                     s.attach_box(id, 1., 0.5, 0., 0., 0., 1., 0.6, 0.);
-                    s.add_motion_lock(ground, id, lx, ly, true);
+                    s.lock_origin(ground, id, lx, ly, true);
                 }
                 let platform = s.add_body(0., 8., 0., 2);
                 s.body_set_name(platform, "platform");
@@ -247,8 +247,8 @@ impl Sample {
                 s.set_motion_locks(platform, false, false, true);
                 s.attach_box(platform, 2., 0.05, 0., 0., 0., 1., 0.6, 0.);
                 let md = s.get_mass_data(platform);
-                s.set_mass_data(platform, 1., 0., 0., md[3] / md[0]);
-                s.add_motion_lock(ground, platform, true, true, false);
+                s.set_mass_data(platform, 1., md[1], md[2], md[3] / md[0]);
+                s.lock_origin(ground, platform, true, true, false);
                 let ball = s.add_body(0., 9., 0., 2);
                 s.enable_body_sleep(ball, false);
                 s.attach_circle(ball, 0., 0., 0.5, 1., 0.6, 0.);

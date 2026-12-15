@@ -6,6 +6,10 @@ edition = "2021"
 version = "0.1.1"
 publish = false
 
+[features]
+double-precision = ["box2d-rust/double-precision"]
+threads = []
+
 [dependencies]
 agg-gui = { path = "../../../agg-gui/agg-gui" }
 web-time = "1"

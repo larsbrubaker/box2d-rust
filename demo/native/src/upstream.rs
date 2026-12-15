@@ -5,6 +5,19 @@
 use super::*;
 use std::collections::BTreeMap;
 
+macro_rules! fixture {
+    ($path:literal) => {{
+        #[cfg(feature = "double-precision")]
+        {
+            include_str!(concat!("double_", $path))
+        }
+        #[cfg(not(feature = "double-precision"))]
+        {
+            include_str!($path)
+        }
+    }};
+}
+
 fn fold(hash: u64, value: u64) -> u64 {
     (hash ^ value).wrapping_mul(1099511628211)
 }
@@ -15,12 +28,9 @@ fn upstream_trajectories() {
     let overrides = if cfg!(debug_assertions) {
         ""
     } else {
-        include_str!("upstream_release.txt")
+        fixture!("upstream_release.txt")
     };
-    for row in include_str!("upstream.txt")
-        .lines()
-        .chain(overrides.lines())
-    {
+    for row in fixture!("upstream.txt").lines().chain(overrides.lines()) {
         let mut fields = row.splitn(3, ' ');
         let state = fields.next().unwrap();
         let counts = fields.next().unwrap();
@@ -72,9 +82,9 @@ fn upstream_keyboard() {
     let overrides = if cfg!(debug_assertions) {
         ""
     } else {
-        include_str!("input_release.txt")
+        fixture!("input_release.txt")
     };
-    for row in include_str!("input.txt").lines().chain(overrides.lines()) {
+    for row in fixture!("input.txt").lines().chain(overrides.lines()) {
         let mut words = row.splitn(3, ' ');
         let state = words.next().unwrap();
         let counts = words.next().unwrap();
@@ -132,7 +142,7 @@ fn upstream_keyboard() {
 #[test]
 fn upstream_control_trajectories() {
     let mut errors = vec![];
-    for row in include_str!("controls.txt").lines() {
+    for row in fixture!("controls.txt").lines() {
         let mut fields = row.split('|');
         let (group, scene) = fields.next().unwrap().split_once('/').unwrap();
         let k: usize = fields.next().unwrap().parse().unwrap();
@@ -220,4 +230,49 @@ fn upstream_control_trajectories() {
         }
     }
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn export_catalog() {
+    let mut recorded = 0;
+    for (g, list) in SCENES.iter().enumerate() {
+        if GROUPS[g] == "Replay" {
+            continue;
+        }
+        for (i, scene) in list.iter().enumerate() {
+            let mut s = samples::Sample::new(g, i);
+            let sub = s.default_substeps();
+            for f in 0..10 {
+                s.advance([false; 4], f, sub);
+            }
+            let callback = matches!(
+                (GROUPS[g], scene.0),
+                ("Benchmark", "Sensor")
+                    | ("Character", "Ghost Culling" | "Dynamic Mover")
+                    | ("Shapes", "Custom Filter")
+            );
+            assert_eq!(s.sim.start_recording(), !callback, "{}", scene.0);
+            if callback {
+                continue;
+            }
+            recorded += 1;
+            for f in 10..20 {
+                s.advance([false; 4], f, sub);
+            }
+            let data = s.sim.stop_recording();
+            for validate in [false, true] {
+                let out = box2d_rust::recording::export_upstream(&data, validate).expect(scene.0);
+                if let Ok(dir) = std::env::var("BOX2D_EXPORT_DIR") {
+                    let file = format!(
+                        "{dir}/{}-{}-{}-{}.b2rec",
+                        validate as u8, GROUPS[g], i, scene.0
+                    );
+                    std::fs::write(file, &out).unwrap();
+                }
+                let result = box2d_rust::recording::replay_buffer(&out);
+                assert!(result.ok && !result.diverged, "{}/{}", GROUPS[g], scene.0);
+            }
+        }
+    }
+    assert_eq!(recorded, 150);
 }

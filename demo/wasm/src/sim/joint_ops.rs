@@ -19,7 +19,7 @@ use box2d_rust::joint::{
     joint_set_torque_threshold, joint_wake_bodies,
 };
 use box2d_rust::math_functions::{
-    inv_mul_rot, length, make_rot, make_rot_from_unit_vector, normalize, sub_pos, to_pos, Vec2,
+    inv_mul_rot, length, make_rot, make_rot_from_unit_vector, normalize, sub_pos, Vec2,
 };
 use box2d_rust::motor_joint::{
     motor_joint_set_max_spring_force, motor_joint_set_max_spring_torque,
@@ -81,8 +81,52 @@ impl SimWorld {
         max_length: f32,
         collide_connected: bool,
     ) -> usize {
-        let anchor_a = to_pos(Vec2 { x: ax, y: ay });
-        let anchor_b = to_pos(Vec2 { x: bx, y: by });
+        self.add_distance_joint_ex_at(
+            index_a,
+            index_b,
+            ax.into(),
+            ay.into(),
+            bx.into(),
+            by.into(),
+            length_override,
+            enable_spring,
+            hertz,
+            damping_ratio,
+            tension_force,
+            compression_force,
+            enable_limit,
+            min_length,
+            max_length,
+            collide_connected,
+        )
+    }
+    pub fn add_distance_joint_ex_at(
+        &mut self,
+        index_a: usize,
+        index_b: usize,
+        ax: f64,
+        ay: f64,
+        bx: f64,
+        by: f64,
+        length_override: f32,
+        enable_spring: bool,
+        hertz: f32,
+        damping_ratio: f32,
+        tension_force: f32,
+        compression_force: f32,
+        enable_limit: bool,
+        min_length: f32,
+        max_length: f32,
+        collide_connected: bool,
+    ) -> usize {
+        let anchor_a = box2d_rust::Pos {
+            x: ax as _,
+            y: ay as _,
+        };
+        let anchor_b = box2d_rust::Pos {
+            x: bx as _,
+            y: by as _,
+        };
         let body_a = self.body_id_at(index_a);
         let body_b = self.body_id_at(index_b);
 
@@ -133,8 +177,8 @@ impl SimWorld {
         let mut joint_def = default_motor_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         joint_def.base.collide_connected = collide_connected;
         joint_def.linear_hertz = linear_hertz;
         joint_def.linear_damping_ratio = linear_damping_ratio;
@@ -172,8 +216,8 @@ impl SimWorld {
         let mut joint_def = default_revolute_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         joint_def.base.collide_connected = collide_connected;
         joint_def.enable_limit = enable_limit;
         joint_def.lower_angle = lower_angle;
@@ -219,8 +263,8 @@ impl SimWorld {
         let mut joint_def = default_prismatic_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         joint_def.base.local_frame_a.q = q;
         joint_def.base.local_frame_b.q = q;
         joint_def.base.collide_connected = collide_connected;
@@ -258,8 +302,8 @@ impl SimWorld {
         let mut joint_def = default_weld_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         // C: localFrameA.q = InvMulRot(qA, qB)
         joint_def.base.local_frame_a.q = inv_mul_rot(make_rot(angle_a), make_rot(angle_b));
         joint_def.base.collide_connected = collide_connected;
@@ -422,8 +466,8 @@ impl SimWorld {
         let mut joint_def = default_distance_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         joint_def.base.collide_connected = collide_connected;
         if length_override > 0.0 {
             joint_def.length = length_override;
@@ -432,11 +476,11 @@ impl SimWorld {
             use box2d_rust::math_functions::transform_world_point;
             let wa = transform_world_point(
                 body_get_transform(&self.world, joint_def.base.body_id_a),
-                to_pos(Vec2 { x: ax, y: ay }),
+                Vec2 { x: ax, y: ay },
             );
             let wb = transform_world_point(
                 body_get_transform(&self.world, joint_def.base.body_id_b),
-                to_pos(Vec2 { x: bx, y: by }),
+                Vec2 { x: bx, y: by },
             );
             joint_def.length = length(sub_pos(wb, wa));
         }
@@ -471,8 +515,8 @@ impl SimWorld {
         let mut joint_def = default_wheel_joint_def();
         joint_def.base.body_id_a = self.body_id_at(index_a);
         joint_def.base.body_id_b = self.body_id_at(index_b);
-        joint_def.base.local_frame_a.p = to_pos(Vec2 { x: ax, y: ay });
-        joint_def.base.local_frame_b.p = to_pos(Vec2 { x: bx, y: by });
+        joint_def.base.local_frame_a.p = Vec2 { x: ax, y: ay };
+        joint_def.base.local_frame_b.p = Vec2 { x: bx, y: by };
         joint_def.base.collide_connected = collide_connected;
         joint_def.enable_spring = enable_spring;
         joint_def.hertz = hertz;
@@ -718,9 +762,8 @@ impl SimWorld {
     /// World point from body-local (for overlay).
     pub fn body_world_point(&self, index: usize, lx: f32, ly: f32) -> Vec<f32> {
         let xf = get_body_transform(&self.world, self.body_index_at(index));
-        let p =
-            box2d_rust::math_functions::transform_world_point(xf, to_pos(Vec2 { x: lx, y: ly }));
-        vec![p.x, p.y]
+        let p = box2d_rust::math_functions::transform_world_point(xf, Vec2 { x: lx, y: ly });
+        vec![p.x as f32, p.y as f32]
     }
 }
 

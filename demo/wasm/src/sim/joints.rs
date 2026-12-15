@@ -38,7 +38,44 @@ impl SimWorld {
         damping_ratio: f32,
         collide_connected: bool,
     ) -> usize {
-        let pivot = to_pos(Vec2 { x: px, y: py });
+        self.add_revolute_joint_at(
+            index_a,
+            index_b,
+            px.into(),
+            py.into(),
+            enable_limit,
+            lower_angle,
+            upper_angle,
+            enable_motor,
+            motor_speed,
+            max_motor_torque,
+            enable_spring,
+            hertz,
+            damping_ratio,
+            collide_connected,
+        )
+    }
+    pub fn add_revolute_joint_at(
+        &mut self,
+        index_a: usize,
+        index_b: usize,
+        px: f64,
+        py: f64,
+        enable_limit: bool,
+        lower_angle: f32,
+        upper_angle: f32,
+        enable_motor: bool,
+        motor_speed: f32,
+        max_motor_torque: f32,
+        enable_spring: bool,
+        hertz: f32,
+        damping_ratio: f32,
+        collide_connected: bool,
+    ) -> usize {
+        let pivot = box2d_rust::Pos {
+            x: px as _,
+            y: py as _,
+        };
         let body_a = self.body_id_at(index_a);
         let body_b = self.body_id_at(index_b);
         let xf_a = get_body_transform(&self.world, self.body_index_at(index_a));
@@ -86,7 +123,48 @@ impl SimWorld {
         damping_ratio: f32,
         collide_connected: bool,
     ) -> usize {
-        let pivot = to_pos(Vec2 { x: px, y: py });
+        self.add_prismatic_joint_at(
+            index_a,
+            index_b,
+            px.into(),
+            py.into(),
+            ax,
+            ay,
+            enable_limit,
+            lower,
+            upper,
+            enable_motor,
+            motor_speed,
+            max_motor_force,
+            enable_spring,
+            hertz,
+            damping_ratio,
+            collide_connected,
+        )
+    }
+    pub fn add_prismatic_joint_at(
+        &mut self,
+        index_a: usize,
+        index_b: usize,
+        px: f64,
+        py: f64,
+        ax: f32,
+        ay: f32,
+        enable_limit: bool,
+        lower: f32,
+        upper: f32,
+        enable_motor: bool,
+        motor_speed: f32,
+        max_motor_force: f32,
+        enable_spring: bool,
+        hertz: f32,
+        damping_ratio: f32,
+        collide_connected: bool,
+    ) -> usize {
+        let pivot = box2d_rust::Pos {
+            x: px as _,
+            y: py as _,
+        };
         let axis = normalize(Vec2 { x: ax, y: ay });
         let q = make_rot_from_unit_vector(axis);
         let body_a = self.body_id_at(index_a);
@@ -136,7 +214,48 @@ impl SimWorld {
         damping_ratio: f32,
         collide_connected: bool,
     ) -> usize {
-        let pivot = to_pos(Vec2 { x: px, y: py });
+        self.add_wheel_joint_at(
+            index_a,
+            index_b,
+            px.into(),
+            py.into(),
+            ax,
+            ay,
+            enable_limit,
+            lower,
+            upper,
+            enable_motor,
+            motor_speed,
+            max_motor_torque,
+            enable_spring,
+            hertz,
+            damping_ratio,
+            collide_connected,
+        )
+    }
+    pub fn add_wheel_joint_at(
+        &mut self,
+        index_a: usize,
+        index_b: usize,
+        px: f64,
+        py: f64,
+        ax: f32,
+        ay: f32,
+        enable_limit: bool,
+        lower: f32,
+        upper: f32,
+        enable_motor: bool,
+        motor_speed: f32,
+        max_motor_torque: f32,
+        enable_spring: bool,
+        hertz: f32,
+        damping_ratio: f32,
+        collide_connected: bool,
+    ) -> usize {
+        let pivot = box2d_rust::Pos {
+            x: px as _,
+            y: py as _,
+        };
         let axis = normalize(Vec2 { x: ax, y: ay });
         let q = make_rot_from_unit_vector(axis);
         let body_a = self.body_id_at(index_a);
@@ -279,6 +398,24 @@ impl SimWorld {
 
 impl SimWorld {
     /// A lock at B's center of mass, expressed in world axes.
+    pub fn lock_origin(&mut self, ground: usize, body: usize, x: bool, y: bool, collide: bool) {
+        use box2d_rust::{
+            body::*, joint::create_motion_lock_joint, types::default_motion_lock_joint_def,
+        };
+        let mut d = default_motion_lock_joint_def();
+        d.base.body_id_a = self.body_id_at(ground);
+        d.base.body_id_b = self.body_id_at(body);
+        d.base.local_frame_a.p = body_get_local_point(
+            &self.world,
+            d.base.body_id_a,
+            body_get_position(&self.world, d.base.body_id_b),
+        );
+        d.base.collide_connected = collide;
+        d.lock_linear_x = x;
+        d.lock_linear_y = y;
+        self.joints
+            .push(create_motion_lock_joint(&mut self.world, &d));
+    }
     pub fn add_motion_lock(&mut self, ground: usize, body: usize, x: bool, y: bool, collide: bool) {
         use box2d_rust::{
             body::*, joint::create_motion_lock_joint, math_functions::invert_rot,

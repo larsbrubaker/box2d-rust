@@ -10,8 +10,9 @@ use box2d_rust::{
     hull::compute_hull,
     joint::{create_distance_joint, create_revolute_joint},
     math_functions::{
-        add, inv_mul_rot, length, make_rot, make_rot_from_unit_vector, mul_add, normalize,
-        right_perp, rot_get_y_axis, rotate_vector, sub, to_pos, Rot, Vec2, VEC2_ZERO,
+        inv_mul_rot, length, make_rot, make_rot_from_unit_vector, mul_add, mul_sv, normalize,
+        offset_pos, right_perp, rot_get_y_axis, rotate_vector, sub, sub_pos, to_pos, Pos, Rot,
+        Vec2, VEC2_ZERO,
     },
     shape::{create_capsule_shape, create_circle_shape, create_polygon_shape},
     types::{
@@ -37,10 +38,11 @@ impl SimWorld {
         let mut shape = default_shape_def();
         shape.filter.group_index = -1;
         shape.density = 1.;
-        let chassis = self.add_body(0., 8.8, 0., 2);
+        let height = 8. + f64::from(0.8f32);
+        let chassis = self.add_body_at(0., height, 0., 2);
         let id = self.body_id_at(chassis);
         create_polygon_shape(&mut self.world, id, &shape, &make_box(2.5, 1.));
-        let wheel = self.add_body(0., 8.8, 0., 2);
+        let wheel = self.add_body_at(0., height, 0., 2);
         let id = self.body_id_at(wheel);
         create_circle_shape(
             &mut self.world,
@@ -51,14 +53,14 @@ impl SimWorld {
                 radius: 1.6,
             },
         );
-        self.add_revolute_joint(
-            wheel, chassis, 0., 8.8, false, 0., 0., true, 2., 400., false, 0., 0., false,
+        self.add_revolute_joint_at(
+            wheel, chassis, 0., height, false, 0., 0., true, 2., 400., false, 0., 0., false,
         );
 
         // Successive pairs share a crank at three different local angles.
         for degrees in [0., 120., -120.] {
             if degrees != 0. {
-                self.set_transform(wheel, 0., 8.8, degrees * std::f32::consts::PI / 180.);
+                self.set_transform_at(wheel, 0., height, degrees * std::f32::consts::PI / 180.);
             }
             for sign in [-1., 1.] {
                 let p1 = v(5.4 * sign, -6.1);
@@ -68,7 +70,7 @@ impl SimWorld {
                 let p5 = v(6. * sign, 1.5);
                 let p6 = v(2.5 * sign, 3.7);
                 let a = self.add_body(0., 8., 0., 2);
-                let b = self.add_body(p4.x, p4.y + 8., 0., 2);
+                let b = self.add_body_at(p4.x.into(), f64::from(p4.y) + 8., 0., 2);
                 for (body, points) in [
                     (a, [p1, p2, p3]),
                     (b, [VEC2_ZERO, sub(p5, p4), sub(p6, p4)]),
@@ -84,13 +86,13 @@ impl SimWorld {
                     (a, wheel, p3, VEC2_ZERO),
                     (b, wheel, p6, VEC2_ZERO),
                 ] {
-                    self.add_distance_joint_ex(
+                    self.add_distance_joint_ex_at(
                         first,
                         second,
-                        u.x,
-                        u.y + 8.,
-                        w.x,
-                        w.y + 8.,
+                        u.x.into(),
+                        f64::from(u.y) + 8.,
+                        w.x.into(),
+                        f64::from(w.y) + 8.,
                         0.,
                         true,
                         10.,
@@ -103,11 +105,11 @@ impl SimWorld {
                         false,
                     );
                 }
-                self.add_revolute_joint(
+                self.add_revolute_joint_at(
                     b,
                     chassis,
-                    p4.x,
-                    p4.y + 8.,
+                    p4.x.into(),
+                    f64::from(p4.y) + 8.,
                     false,
                     0.,
                     0.,
@@ -155,19 +157,19 @@ impl SimWorld {
         let silver_len = length(span);
         let silver = rotate_vector(top_rot, span);
         let silver_rot = make_rot_from_unit_vector(right_perp(normalize(silver)));
-        let upper_pin = mul_add(pivot, top_len, axis);
-        let silver_base = mul_add(pivot, foot, axis);
-        let lower_foot = add(silver_base, silver);
-        let lower_pin = add(upper_pin, silver);
-        let head_pivot = mul_add(upper_pin, arm_len, rot_get_y_axis(arm_rot));
+        let upper_pin = offset_pos(to_pos(pivot), mul_sv(top_len, axis));
+        let silver_base = offset_pos(to_pos(pivot), mul_sv(foot, axis));
+        let lower_foot = offset_pos(silver_base, silver);
+        let lower_pin = offset_pos(upper_pin, silver);
+        let head_pivot = offset_pos(upper_pin, mul_sv(arm_len, rot_get_y_axis(arm_rot)));
         let top_lever = 0.019 * scale;
         let lower_lever = 0.028 * scale;
         let mut shape = default_shape_def();
         shape.density = 20.;
-        let mut tube = |p: Vec2, q: Rot, start: f32, end: f32, r: f32, silver: bool| {
+        let mut tube = |p: Pos, q: Rot, start: f32, end: f32, r: f32, silver: bool| {
             let mut def = default_body_def();
             def.type_ = BodyType::Dynamic;
-            def.position = to_pos(p);
+            def.position = p;
             def.rotation = q;
             let id = create_body(&mut self.world, &def);
             self.track_body(id);
@@ -187,11 +189,11 @@ impl SimWorld {
             );
             id
         };
-        let top = tube(pivot, top_rot, -top_lever, top_len, radius, false);
+        let top = tube(to_pos(pivot), top_rot, -top_lever, top_len, radius, false);
         let lower = tube(lower_foot, top_rot, -lower_lever, lower_len, radius, false);
         let bar = tube(silver_base, silver_rot, 0., silver_len, 1.4 * radius, true);
         let arm = tube(upper_pin, arm_rot, 0., arm_len, 0.8 * radius, false);
-        let bracket = body_get_local_point(&self.world, arm, to_pos(lower_pin));
+        let bracket = body_get_local_point(&self.world, arm, lower_pin);
         create_capsule_shape(
             &mut self.world,
             arm,
@@ -237,7 +239,7 @@ impl SimWorld {
             let joint = create_distance_joint(&mut self.world, &spring);
             self.track_joint(joint);
         }
-        let head = self.add_body(head_pivot.x, head_pivot.y, -0.41, 2);
+        let head = self.add_body_at(head_pivot.x as f64, head_pivot.y as f64, -0.41, 2);
         let len = 0.161 * scale;
         let neck = 0.45 * len;
         let mouth = neck - len;
@@ -288,19 +290,20 @@ impl SimWorld {
         let velocity = self.get_linear_velocity(0);
         let mut linear = v(velocity[0], velocity[1]);
         let mut angular = self.get_angular_velocity(0);
-        let center = self.body_world_center(0);
+        let id = self.body_id_at(0);
+        let center = box2d_rust::body::body_get_world_center(&self.world, id);
         let mut forces = [0.; 2];
         lines.clear();
         for (i, y) in [-0.5, 0.5].into_iter().enumerate() {
-            let p = self.body_world_point(0, 1., y);
-            lines.push([3., 0., p[0], p[1]]);
-            let delta = v(p[0] - 3., p[1]);
+            let p = box2d_rust::body::body_get_world_point(&self.world, id, v(1., y));
+            lines.push([3., 0., p.x as f32, p.y as f32]);
+            let delta = sub_pos(p, to_pos(v(3., 0.)));
             let extension = length(delta) - 1.;
             if extension < 0. {
                 continue;
             }
             let axis = normalize(delta);
-            let lever = cross(v(p[0] - center[0], p[1] - center[1]), axis);
+            let lever = cross(sub_pos(p, center), axis);
             let mass = inverse(inv_mass + lever * inv_i * lever);
             let speed = dot(linear, axis) + lever * angular;
             let impulse = (-coeff * mass * (speed + bias * extension)).clamp(-1000. * dt, 0.);

@@ -57,7 +57,10 @@ fn xf(px: f32, py: f32, angle: f32) -> Transform {
 
 fn wxf(px: f32, py: f32, angle: f32) -> WorldTransform {
     WorldTransform {
-        p: Pos { x: px, y: py },
+        p: Pos {
+            x: px as _,
+            y: py as _,
+        },
         q: make_rot(angle),
     }
 }
@@ -282,7 +285,13 @@ pub fn collision_ray_cast_shapes(
     let mut out = Vec::with_capacity(30);
     for (i, off) in offsets.iter().enumerate() {
         let transform = wxf(ox + off.x, oy + off.y, angle);
-        let start = inv_transform_world_point(transform, Pos { x: rsx, y: rsy });
+        let start = inv_transform_world_point(
+            transform,
+            Pos {
+                x: rsx as _,
+                y: rsy as _,
+            },
+        );
         let translation = inv_rotate_vector(
             transform.q,
             Vec2 {
@@ -306,13 +315,7 @@ pub fn collision_ray_cast_shapes(
             _ => ray_cast_segment(&segment, &input, false),
         };
         let (px, py, nx, ny) = if local.hit {
-            let p = transform_world_point(
-                transform,
-                Pos {
-                    x: local.point.x,
-                    y: local.point.y,
-                },
-            );
+            let p = transform_world_point(transform, local.point);
             let n = rotate_vector(transform.q, local.normal);
             (p.x as f32, p.y as f32, n.x, n.y)
         } else {

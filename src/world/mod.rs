@@ -489,11 +489,7 @@ pub use query::*;
 pub use step::*;
 
 fn worker_limit(requested: i32) -> i32 {
-    if cfg!(target_arch = "wasm32") {
-        1
-    } else {
-        requested.clamp(1, crate::constants::MAX_WORKERS)
-    }
+    requested.clamp(1, crate::tasks::worker_limit())
 }
 
 /// Number of worker contexts available to the current world.

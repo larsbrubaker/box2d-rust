@@ -79,6 +79,7 @@ pub struct CollectingDraw {
     pub points: Vec<f32>,
     strings: Vec<TextEntry>,
     bounds: Aabb,
+    origin: Pos,
     flags: u32,
     joint_scale: f32,
     force_scale: f32,
@@ -94,6 +95,7 @@ impl CollectingDraw {
             points: Vec::new(),
             strings: Vec::new(),
             bounds,
+            origin: m::POS_ZERO,
             flags: debug_flags(),
             joint_scale: joint_scale(),
             force_scale: force_scale(),
@@ -215,8 +217,8 @@ impl DebugDraw for CollectingDraw {
         self.polygons.push(vertices.len() as f32);
         for &v in vertices {
             let p = transform_world_point(transform, v);
-            self.polygons.push(p.x as f32);
-            self.polygons.push(p.y as f32);
+            self.polygons.push((p.x - self.origin.x) as f32);
+            self.polygons.push((p.y - self.origin.y) as f32);
         }
         self.polygons.push(color.0 as f32);
     }
@@ -234,41 +236,41 @@ impl DebugDraw for CollectingDraw {
     ) {
         let p = transform_world_point(transform, center);
         let angle = m::rot_get_angle(transform.q);
-        self.circles.push(p.x as f32);
-        self.circles.push(p.y as f32);
+        self.circles.push((p.x - self.origin.x) as f32);
+        self.circles.push((p.y - self.origin.y) as f32);
         self.circles.push(radius);
         self.circles.push(angle);
         self.circles.push(color.0 as f32);
     }
 
     fn draw_circle(&mut self, center: Pos, radius: f32, color: HexColor) {
-        self.circles.push(center.x as f32);
-        self.circles.push(center.y as f32);
+        self.circles.push((center.x - self.origin.x) as f32);
+        self.circles.push((center.y - self.origin.y) as f32);
         self.circles.push(radius);
         self.circles.push(0.0);
         self.circles.push(color.0 as f32);
     }
 
     fn draw_solid_capsule(&mut self, p1: Pos, p2: Pos, radius: f32, color: HexColor) {
-        self.capsules.push(p1.x as f32);
-        self.capsules.push(p1.y as f32);
-        self.capsules.push(p2.x as f32);
-        self.capsules.push(p2.y as f32);
+        self.capsules.push((p1.x - self.origin.x) as f32);
+        self.capsules.push((p1.y - self.origin.y) as f32);
+        self.capsules.push((p2.x - self.origin.x) as f32);
+        self.capsules.push((p2.y - self.origin.y) as f32);
         self.capsules.push(radius);
         self.capsules.push(color.0 as f32);
     }
 
     fn draw_line(&mut self, p1: Pos, p2: Pos, color: HexColor) {
-        self.lines.push(p1.x as f32);
-        self.lines.push(p1.y as f32);
-        self.lines.push(p2.x as f32);
-        self.lines.push(p2.y as f32);
+        self.lines.push((p1.x - self.origin.x) as f32);
+        self.lines.push((p1.y - self.origin.y) as f32);
+        self.lines.push((p2.x - self.origin.x) as f32);
+        self.lines.push((p2.y - self.origin.y) as f32);
         self.lines.push(color.0 as f32);
     }
 
     fn draw_point(&mut self, p: Pos, size: f32, color: HexColor) {
-        self.points.push(p.x as f32);
-        self.points.push(p.y as f32);
+        self.points.push((p.x - self.origin.x) as f32);
+        self.points.push((p.y - self.origin.y) as f32);
         self.points.push(size);
         self.points.push(color.0 as f32);
     }
@@ -313,15 +315,15 @@ impl DebugDraw for CollectingDraw {
             return;
         }
         self.strings.push(TextEntry {
-            x: p.x as f32,
-            y: p.y as f32,
+            x: (p.x - self.origin.x) as f32,
+            y: (p.y - self.origin.y) as f32,
             color: color.0,
             text: s.to_string(),
         });
     }
 }
 
-pub fn collect_world_draw(world: &mut World, bounds: [f32; 4]) -> CollectingDraw {
+pub fn collect_world_draw(world: &mut World, bounds: [f32; 4], origin: [f64; 2]) -> CollectingDraw {
     let aabb = Aabb {
         lower_bound: Vec2 {
             x: bounds[0],
@@ -333,6 +335,10 @@ pub fn collect_world_draw(world: &mut World, bounds: [f32; 4]) -> CollectingDraw
         },
     };
     let mut draw = CollectingDraw::new(aabb);
+    draw.origin = Pos {
+        x: origin[0] as _,
+        y: origin[1] as _,
+    };
     world_draw(world, &mut draw);
     draw
 }

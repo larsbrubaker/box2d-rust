@@ -230,13 +230,22 @@ pub(crate) fn stop_recording_internal(world: &mut World) -> Option<Recording> {
     Some(rec)
 }
 
+/// Whether the simulation can be replayed without host callbacks.
+pub fn world_supports_recording(world: &World) -> bool {
+    world.pre_solve_fcn.is_none()
+        && world.manifold_pre_solve_fcn.is_none()
+        && world.pre_continuous_fcn.is_none()
+        && world.custom_filter_fcn.is_none()
+}
+
 /// Start recording this world's session into the given recording buffer.
 /// No-op if a session is already active (the recording is returned unused).
 /// (b2World_StartRecording)
 pub fn world_start_recording(world: &mut World, recording: Recording) -> Option<Recording> {
     // Must be a step boundary, so refuse a locked world
     debug_assert!(!world.locked);
-    if world.locked || world.recording.is_some() {
+    // A replay cannot reconstruct host callbacks. Match b2World_StartRecording.
+    if world.locked || world.recording.is_some() || !world_supports_recording(world) {
         return Some(recording);
     }
 

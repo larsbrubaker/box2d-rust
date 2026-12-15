@@ -34,7 +34,7 @@ This revision uses Rust snapshot version 3 and recording version 3.4.
 Studio exchanges fixed-width recordings between native and WASM builds
 using the same schema and precision. Earlier images require their original build.
 
-The player also imports compatible Box2D 4.1 recordings with native snapshot
+Studio also imports and exports compatible Box2D 4.1 recordings with native snapshot
 version 15. See [Studio coverage](demo/native/README.md) for format limits,
 sample comparisons and instructions for running the regression suites.
 
@@ -177,7 +177,16 @@ rustup target add wasm32-unknown-unknown
 ./run_demo.sh   # Windows uses run_demo.cmd
 ```
 
-The web script needs wasm-pack and Python 3. GitHub Pages builds Studio on pushes to main.
+Append `--features double-precision` to the native run or test command for
+double precision. The web script builds both precisions, with threaded and
+serial WASM variants. Install Bash, Python 3 and these build dependencies.
+
+```sh
+rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src
+cargo install wasm-bindgen-cli --version 0.2.127 --locked
+```
+
+Use Rust 1.97.1 for the serial WASM build to match CI. GitHub Pages builds Studio on pushes to main.
 
 ## Acknowledgments
 

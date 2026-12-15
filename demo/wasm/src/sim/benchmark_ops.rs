@@ -38,7 +38,10 @@ impl SimWorld {
     ) -> Vec<f32> {
         let r: RayResult = world_cast_ray_closest(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             Vec2 { x: tx, y: ty },
             mask_filter(mask_bits),
         );
@@ -71,7 +74,10 @@ impl SimWorld {
         let mut fraction = 1.0f32;
         let stats = world_cast_shape(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             &proxy,
             Vec2 { x: tx, y: ty },
             mask_filter(mask_bits),
@@ -110,7 +116,10 @@ impl SimWorld {
 
         let stats = world_overlap_aabb(
             &mut self.world,
-            Pos { x: ox, y: oy },
+            Pos {
+                x: ox as _,
+                y: oy as _,
+            },
             aabb,
             mask_filter(mask_bits),
             |shape_id: ShapeId| {
@@ -164,7 +173,10 @@ impl SimWorld {
         let mut def = default_body_def();
         def.type_ = BodyType::Dynamic;
         def.is_awake = false;
-        def.position = Pos { x, y };
+        def.position = Pos {
+            x: x as _,
+            y: y as _,
+        };
         let b = create_body(&mut self.world, &def);
         create_polygon_shape(&mut self.world, b, &default_shape_def(), &make_square(0.2));
         self.track_body(b);
@@ -189,7 +201,10 @@ impl SimWorld {
         };
         let mut total = [0; 3];
         for &[x, y, dx, dy] in rays {
-            let origin = Pos { x, y };
+            let origin = Pos {
+                x: x as _,
+                y: y as _,
+            };
             let delta = Vec2 { x: dx, y: dy };
             let (hits, nodes, leaves) = match kind {
                 0 => {

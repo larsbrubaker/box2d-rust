@@ -193,7 +193,7 @@ impl Studio {
             );
             button!(891., y, 58., "Save", Action::Export, false);
         } else if self.sample.query.is_none() && self.sample.tree.is_none() {
-            if w >= 945. {
+            if w >= 945. && self.sample.sim.can_record() {
                 button!(
                     870.,
                     y,
@@ -301,6 +301,22 @@ impl Studio {
         if self.sample.replay.is_some() {
             self.replay_panel(c, &p);
         } else if self.solver_panel {
+            #[cfg(target_arch = "wasm32")]
+            if !self.recording {
+                let target = if cfg!(feature = "double-precision") {
+                    "Restart in single precision"
+                } else {
+                    "Restart in double precision"
+                };
+                button!(
+                    w - 202.,
+                    h - 504.,
+                    182.,
+                    target,
+                    Action::ChangePrecision,
+                    false
+                );
+            }
             for (i, (setting, label, on)) in self.solver_rows().into_iter().enumerate() {
                 button!(
                     w - 202.,

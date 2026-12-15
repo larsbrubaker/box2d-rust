@@ -103,6 +103,12 @@ pub(crate) fn for_jobs<T: Send>(
     if let Some(host) = host() {
         let run = &run;
         let mut batch: Vec<_> = jobs.map(|item| Task::new(move || run(item))).collect();
+        // The browser shares one pool across worlds with different Solver limits.
+        #[cfg(target_arch = "wasm32")]
+        for group in batch.chunks_mut(_workers.max(1)) {
+            host.execute(kind, group);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         host.execute(kind, &mut batch);
         for task in &mut batch {
             task.run();
@@ -160,6 +166,26 @@ pub(crate) fn join<T: Send>(
     let result = compute();
     solve();
     result
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static BROWSER_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+}
+
+/// Register an already initialized browser scheduler on the calling thread.
+/// Count includes the caller. Web hosts without an executor stay serial.
+#[cfg(target_arch = "wasm32")]
+pub fn set_browser_executor(executor: Arc<dyn TaskExecutor>, count: usize) {
+    EXECUTOR.with(|slot| slot.replace(Some(executor)));
+    BROWSER_LIMIT.with(|limit| limit.set(count.clamp(1, crate::constants::MAX_WORKERS as usize)));
+}
+
+pub fn worker_limit() -> i32 {
+    #[cfg(target_arch = "wasm32")]
+    return BROWSER_LIMIT.with(|n| n.get() as i32);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::constants::MAX_WORKERS
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

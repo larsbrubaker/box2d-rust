@@ -245,12 +245,12 @@ impl SimWorld {
 
     /// Begin a mouse grab at world `(x, y)`. C spring: hertz 7.5, damping 1.0.
     /// Returns true if a dynamic body was grabbed.
-    pub fn mouse_down(&mut self, x: f32, y: f32) -> bool {
+    pub fn mouse_down(&mut self, x: f64, y: f64) -> bool {
         self.grab.begin(&mut self.world, x, y)
     }
 
     /// Update the grab target (world space).
-    pub fn mouse_move(&mut self, x: f32, y: f32) {
+    pub fn mouse_move(&mut self, x: f64, y: f64) {
         self.grab.move_to(x, y);
     }
 
@@ -272,7 +272,22 @@ impl SimWorld {
     /// Run `b2World_Draw` into internal buffers. Bounds: lowerX, lowerY, upperX, upperY.
     /// Honors the global view-flag mask from `sim_set_debug_flags`.
     pub fn collect_draw(&mut self, lower_x: f32, lower_y: f32, upper_x: f32, upper_y: f32) {
-        let collected = collect_world_draw(&mut self.world, [lower_x, lower_y, upper_x, upper_y]);
+        self.collect_relative(lower_x, lower_y, upper_x, upper_y, 0., 0.);
+    }
+    pub fn collect_relative(
+        &mut self,
+        lower_x: f32,
+        lower_y: f32,
+        upper_x: f32,
+        upper_y: f32,
+        ox: f64,
+        oy: f64,
+    ) {
+        let collected = collect_world_draw(
+            &mut self.world,
+            [lower_x, lower_y, upper_x, upper_y],
+            [ox, oy],
+        );
         let text = collected.text_json();
         self.draw_polygons = collected.polygons;
         self.draw_circles = collected.circles;
@@ -663,8 +678,21 @@ impl SimWorld {
 
     /// Radial explosion. (b2World_Explode)
     pub fn explode(&mut self, x: f32, y: f32, radius: f32, falloff: f32, impulse_per_length: f32) {
+        self.explode_at(x.into(), y.into(), radius, falloff, impulse_per_length);
+    }
+    pub fn explode_at(
+        &mut self,
+        x: f64,
+        y: f64,
+        radius: f32,
+        falloff: f32,
+        impulse_per_length: f32,
+    ) {
         let mut def = box2d_rust::types::default_explosion_def();
-        def.position = m::to_pos(m::Vec2 { x, y });
+        def.position = m::Pos {
+            x: x as _,
+            y: y as _,
+        };
         def.radius = radius;
         def.falloff = falloff;
         def.impulse_per_length = impulse_per_length;

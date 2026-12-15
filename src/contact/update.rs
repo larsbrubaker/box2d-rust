@@ -131,8 +131,10 @@ pub fn update_contact(
     let origin_delta = sub_pos(transform_a.p, transform_b.p);
     for i in 0..local.point_count as usize {
         let mp = &mut contact_sim.manifold.points[i];
-        mp.anchor_a = rotate_vector(transform_a.q, local.points[i].point);
-        mp.anchor_b = add(mp.anchor_a, origin_delta);
+        let anchor = rotate_vector(transform_a.q, local.points[i].point);
+        // The editable manifold callback sees center-of-mass relative anchors.
+        mp.anchor_a = sub(anchor, center_offset_a);
+        mp.anchor_b = sub(add(anchor, origin_delta), center_offset_b);
         mp.separation = local.points[i].separation;
         mp.id = local.points[i].id;
     }
@@ -193,7 +195,10 @@ pub fn update_contact(
         } else if let Some(pre_solve_fcn) = ctx.pre_solve_fcn {
             let manifold = &contact_sim.manifold;
             let mut best_separation = manifold.points[0].separation;
-            let mut best_point = offset_pos(transform_a.p, manifold.points[0].anchor_a);
+            let mut best_point = offset_pos(
+                offset_pos(transform_a.p, center_offset_a),
+                manifold.points[0].anchor_a,
+            );
 
             // Get deepest point
             for point in manifold
@@ -205,7 +210,8 @@ pub fn update_contact(
                 let separation = point.separation;
                 if separation < best_separation {
                     best_separation = separation;
-                    best_point = offset_pos(transform_a.p, point.anchor_a);
+                    best_point =
+                        offset_pos(offset_pos(transform_a.p, center_offset_a), point.anchor_a);
                 }
             }
 
@@ -254,10 +260,6 @@ pub fn update_contact(
     // stored impulses to warm start the solver.
     let mut unmatched_count = 0;
     for mp2 in &mut contact_sim.manifold.points[..point_count as usize] {
-        // shift anchors to be center of mass relative
-        mp2.anchor_a = sub(mp2.anchor_a, center_offset_a);
-        mp2.anchor_b = sub(mp2.anchor_b, center_offset_b);
-
         mp2.normal_impulse = 0.0;
         mp2.tangent_impulse = 0.0;
         mp2.total_normal_impulse = 0.0;

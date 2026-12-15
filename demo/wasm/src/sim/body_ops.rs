@@ -73,11 +73,17 @@ impl SimWorld {
 
     /// Set body origin transform. (b2Body_SetTransform)
     pub fn set_transform(&mut self, index: usize, x: f32, y: f32, angle: f32) {
+        self.set_transform_at(index, x.into(), y.into(), angle)
+    }
+    pub fn set_transform_at(&mut self, index: usize, x: f64, y: f64, angle: f32) {
         let body_id = self.body_id_at(index);
         body_set_transform(
             &mut self.world,
             body_id,
-            to_pos(Vec2 { x, y }),
+            box2d_rust::Pos {
+                x: x as _,
+                y: y as _,
+            },
             make_rot(angle),
         );
     }
@@ -163,6 +169,12 @@ impl SimWorld {
     }
 
     /// (b2Body_ApplyForce)
+    pub fn apply_force_at_origin(&mut self, index: usize, fx: f32, fy: f32) {
+        let body = self.body_id_at(index);
+        let position = box2d_rust::body::body_get_position(&self.world, body);
+        body_apply_force(&mut self.world, body, Vec2 { x: fx, y: fy }, position, true);
+    }
+
     pub fn apply_force(&mut self, index: usize, fx: f32, fy: f32, px: f32, py: f32, wake: bool) {
         let body_id = self.body_id_at(index);
         body_apply_force(
@@ -347,9 +359,23 @@ impl SimWorld {
         time_step: f32,
         wake: bool,
     ) {
+        self.set_target_transform_at(index, x.into(), y.into(), angle, time_step, wake)
+    }
+    pub fn set_target_transform_at(
+        &mut self,
+        index: usize,
+        x: f64,
+        y: f64,
+        angle: f32,
+        time_step: f32,
+        wake: bool,
+    ) {
         let body_id = self.body_id_at(index);
         let target = WorldTransform {
-            p: to_pos(Vec2 { x, y }),
+            p: box2d_rust::Pos {
+                x: x as _,
+                y: y as _,
+            },
             q: make_rot(angle),
         };
         body_set_target_transform(&mut self.world, body_id, target, time_step, wake);

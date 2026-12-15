@@ -63,10 +63,12 @@ impl Studio {
                     0
                 },
         );
+        // Subtract large camera offsets before narrowing vertices to f32.
+        let [ox, oy] = [camera[0], camera[1]].map(|v| if v.abs() > 8192. { v.trunc() } else { 0. });
         macro_rules! collect {
             ($s:expr) => {{
                 let s = $s;
-                s.collect_draw(x as f32, y as f32, u as f32, v as f32);
+                s.collect_relative(x as f32, y as f32, u as f32, v as f32, ox, oy);
                 (
                     s.draw_polygons(),
                     s.draw_circles(),
@@ -89,6 +91,12 @@ impl Studio {
             n => n,
         };
 
+        let relative = |x: f32, y: f32| {
+            [
+                cx + (x as f64 - (camera[0] - ox)) * scale,
+                cy + (y as f64 - (camera[1] - oy)) * scale,
+            ]
+        };
         let mut tiny = (polys.len() > 25000
             && scale < 6.
             && c.has_image_blit()
@@ -102,7 +110,7 @@ impl Studio {
             let color = fill(data[n + 1]);
             if tiny
                 .as_mut()
-                .is_some_and(|layer| layer.mark(vertices, color, xy))
+                .is_some_and(|layer| layer.mark(vertices, color, relative))
             {
                 data = &data[n + 2..];
                 continue;
@@ -112,7 +120,7 @@ impl Studio {
             c.set_line_width(1.35);
             c.begin_path();
             for (i, v) in vertices.as_chunks::<2>().0.iter().enumerate() {
-                let [x, y] = xy(v[0], v[1]);
+                let [x, y] = relative(v[0], v[1]);
                 if i == 0 {
                     c.move_to(x, y)
                 } else {
@@ -127,14 +135,14 @@ impl Studio {
             layer.paint(c);
         }
         for v in circles.as_chunks::<5>().0 {
-            let a = xy(v[0], v[1]);
+            let a = relative(v[0], v[1]);
             let rad = v[2] as f64 * scale;
             dot(c, a, rad + 1., p.edge);
             dot(c, a, rad, fill(v[4]));
             line(
                 c,
                 a,
-                xy(v[0] + v[2] * v[3].cos(), v[1] + v[2] * v[3].sin()),
+                relative(v[0] + v[2] * v[3].cos(), v[1] + v[2] * v[3].sin()),
                 1.2,
                 p.edge,
             );
@@ -148,8 +156,8 @@ impl Studio {
         };
         for v in capsules.as_chunks::<6>().0 {
             capsule(
-                xy(v[0], v[1]),
-                xy(v[2], v[3]),
+                relative(v[0], v[1]),
+                relative(v[2], v[3]),
                 v[4] as f64 * scale,
                 fill(v[5]),
             );
@@ -167,10 +175,10 @@ impl Studio {
             );
         }
         for v in lines.as_chunks::<5>().0 {
-            line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.7, p.edge);
+            line(c, relative(v[0], v[1]), relative(v[2], v[3]), 1.7, p.edge);
         }
         for v in points.as_chunks::<4>().0 {
-            dot(c, xy(v[0], v[1]), 3., 0xe13964);
+            dot(c, relative(v[0], v[1]), 3., 0xe13964);
         }
         for v in &self.sample.lines {
             line(c, xy(v[0], v[1]), xy(v[2], v[3]), 1.6, p.accent);
@@ -243,4 +251,27 @@ impl Studio {
             }
         }
     }
+}
+
+#[cfg(feature = "double-precision")]
+#[test]
+fn far_body_keeps_sub_meter_geometry_and_grab_target() {
+    let mut s = SimWorld::new(0.);
+    let origin = 10_000_000.;
+    let id = s.add_body_at(origin + 0.25, 0., 0., 2);
+    s.attach_box(id, 0.125, 0.25, 0., 0., 0., 1., 0.6, 0.);
+    s.collect_relative(9_999_990., -1., 10_000_010., 1., origin, 0.);
+    let polygon = s.draw_polygons();
+    assert_eq!(polygon[0], 4.);
+    let xs: Vec<_> = polygon[1..9]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| p[0])
+        .collect();
+    assert!(xs.contains(&0.125) && xs.contains(&0.375));
+    assert!(!s.mouse_down(origin, 0.));
+    assert!(s.mouse_down(origin + 0.25, 0.));
+    s.mouse_move(origin + 0.75, 0.);
+    s.mouse_up();
 }

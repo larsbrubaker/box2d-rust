@@ -151,7 +151,7 @@ impl Wave {
                 continue;
             }
             let index = event.user_data as usize - 1;
-            let y = event.transform.p.y;
+            let y = box2d_rust::math_functions::to_vec2(event.transform.p).y;
             if y - self.bound > self.amplitude {
                 continue;
             }
@@ -161,7 +161,11 @@ impl Wave {
             }
             for probe in &self.probes {
                 let p = transform_world_point(event.transform, *probe);
-                let depth = self.radius - self.distance(Vec2 { x: p.x, y: p.y });
+                let depth = self.radius
+                    - self.distance(Vec2 {
+                        x: p.x as f32,
+                        y: p.y as f32,
+                    });
                 if self.deepest.is_none_or(|(_, d, _)| depth > d) {
                     self.deepest = Some((index, depth, self.frame));
                 }
@@ -323,6 +327,15 @@ fn wave_oracle() {
             (438, 0.06508618, 115),
         ),
     ] {
+        let (expected, deepest) = if cfg!(feature = "double-precision") {
+            if rough {
+                ([0x9af39bd7, 0x6d559dc5, 0x72c850a8], (438, 0.06583172, 115))
+            } else {
+                ([0x973f4c6c, 0x219c9efb, 0xe6e6dbad], (691, 0.09991467, 99))
+            }
+        } else {
+            (expected, deepest)
+        };
         let mut s = SimWorld::new(-10.);
         let mut wave = Wave::seeded(&mut s, rough, 12345);
         let indices: Vec<_> = wave.ids.iter().map(|p| p.1 as u32).collect();

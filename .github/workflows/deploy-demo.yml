@@ -45,12 +45,14 @@ jobs:
           # LLVM in Rust 1.100 fails to select CONVERT_LOW_U for AGG preview swatches with simd128.
           toolchain: 1.97.1
           targets: wasm32-unknown-unknown
-      - uses: taiki-e/install-action@wasm-pack
+      - name: Install shared-memory Rust toolchain
+        run: rustup toolchain install nightly-2026-11-24 --profile minimal --component rust-src
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.127
       - name: Build Box2D Studio
         working-directory: box2d-rust/demo/native
-        env:
-          RUSTFLAGS: "-C target-feature=+simd128"
-        run: wasm-pack build --target web --out-dir web/pkg --no-typescript
+        run: bash build-web.sh
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

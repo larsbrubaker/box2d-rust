@@ -1,3 +1,7 @@
+#![cfg_attr(
+    all(target_arch = "wasm32", feature = "threads"),
+    feature(stdarch_wasm_atomic_wait)
+)]
 mod actions;
 mod benchmark;
 mod bodies;
@@ -27,6 +31,8 @@ mod tree;
 mod upstream;
 mod view;
 mod wave;
+#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+mod workers;
 mod world_samples;
 use agg_gui::{
     draw_ctx::DrawCtx,
@@ -89,7 +95,9 @@ enum Action {
 
     Policy(bool),
     Export,
-    #[cfg(not(target_arch = "wasm32"))]
+    ExportUpstream(bool),
+    #[cfg(target_arch = "wasm32")]
+    ChangePrecision,
     Workers,
     SolverPanel,
     Solver(solver_controls::Setting),
@@ -194,6 +202,10 @@ impl Studio {
         self.scroll = i.saturating_sub(self.rows() / 2);
         self.browse = false;
         self.sample = samples::Sample::new(g, i);
+        #[cfg(target_arch = "wasm32")]
+        self.sample
+            .sim
+            .set_worker_count(box2d_rust::tasks::worker_limit());
         self.substeps = self.sample.default_substeps();
         self.home = self.sample.home;
         self.camera = self.home;
@@ -257,7 +269,12 @@ impl Studio {
                 "View center"
             };
             self.sample.info = format!(
-                "Single precision    {prefix}    {:.0} km from origin",
+                "{} precision    {prefix}    {:.0} km from origin",
+                if cfg!(feature = "double-precision") {
+                    "Double"
+                } else {
+                    "Single"
+                },
                 self.camera[0] * 0.001
             );
         }
@@ -426,13 +443,14 @@ impl Widget for Studio {
                 if let Some((_, a)) = self.buttons.iter().copied().find(|(r, _)| r.contains(*pos)) {
                     self.act(a);
                 } else if self.viewport().contains(*pos) {
-                    let [x, y] = self.world(*pos).map(|v| v as f32);
+                    let [wx, wy] = self.world(*pos);
+                    let [x, y] = [wx as f32, wy as f32];
                     if self.sample.replay.is_some() {
                         if self.timeline().contains(*pos) {
                             self.scrubbing = true;
                             self.scrub(pos.x);
                         } else if *button == MouseButton::Left {
-                            self.pan = self.sample.replay.as_mut().unwrap().pick_at(x, y)[0] == 0;
+                            self.pan = self.sample.replay.as_mut().unwrap().pick_at(wx, wy)[0] == 0;
                             self.query_list = false;
                             self.reveal = !self.pan;
                             self.detail = 0;
@@ -471,10 +489,10 @@ impl Widget for Studio {
                     } else if modifiers.shift {
                         self.sample
                             .sim
-                            .explode(x, y, self.camera[2] as f32 * 0.35, 1., 10.);
+                            .explode_at(wx, wy, self.camera[2] as f32 * 0.35, 1., 10.);
                     } else {
                         self.pan =
-                            *button != MouseButton::Left || !self.sample.sim.mouse_down(x, y);
+                            *button != MouseButton::Left || !self.sample.sim.mouse_down(wx, wy);
                     }
                 }
             }
@@ -538,7 +556,7 @@ impl Widget for Studio {
                 self.mouse = *pos;
                 if self.sample.sim.mouse_active() {
                     let [x, y] = self.world(*pos);
-                    self.sample.sim.mouse_move(x as f32, y as f32);
+                    self.sample.sim.mouse_move(x, y);
                 }
             }
             Event::MouseUp { .. } | Event::FocusLost => {
@@ -716,7 +734,7 @@ pub fn run() -> Result<(), ShellError> {
     })
 }
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
+#[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start() -> Result<(), wasm_bindgen::JsValue> {
     use agg_gui_web_shell::{NoHost, RedrawPolicy, WebShellConfig};
     let config = WebShellConfig::new("studio")

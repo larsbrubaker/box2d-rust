@@ -1,4 +1,4 @@
-//! Generate repeated layouts using the sample's single-precision arithmetic.
+//! Generate repeated layouts using the sample's position and vector types.
 //! Changing the order of operations here changes the initial contact manifolds.
 use super::SimWorld;
 use std::f32::consts::PI;
@@ -93,11 +93,31 @@ pub fn populate(s: &mut SimWorld, group: &str, name: &str) {
                 s.attach_capsule(b, -1., 0., 1., 0., 0.25, 1., 0.6, 0.);
             }
         }
+        ("World", "Far Ragdolls") => {
+            let mut rng = crate::fluids::Random(12345);
+            for row in 0..5 {
+                for column in 0..5 {
+                    let x = 2.4f32 * (column as f32 - 2.) + rng.range(-0.3, 0.3);
+                    let y = 2f32 + 2.2 * row as f32;
+                    s.create_human_at(
+                        10_000_000. + f64::from(x),
+                        f64::from(y),
+                        1.,
+                        0.05,
+                        1.,
+                        0.5,
+                        5 * row + column + 1,
+                        false,
+                        0,
+                    );
+                }
+            }
+        }
         ("World", "Far Pyramid") => {
             for i in 0..50 {
                 for j in i..50 {
                     let x = (i as f32 + 1.) * 0.25 + 0.5 * (j - i) as f32 - 12.5;
-                    let b = s.add_body(10_000_000. + x, 0.5 * i as f32 + 0.25, 0., 2);
+                    let b = s.add_body_at(10_000_000. + f64::from(x), 0.5 * i as f64 + 0.25, 0., 2);
                     s.attach_box(b, 0.25, 0.25, 0., 0., 0., 1., 0.6, 0.);
                 }
             }
@@ -155,12 +175,16 @@ fn gate(s: &mut SimWorld, far: bool) {
     let mut rng = crate::fluids::Random(12345);
     let mut y = 4.25;
     for _ in 0..20 {
-        let mut x = -3.15;
+        let mut x = -3.15f32;
         for _ in 0..10 {
             let count = 3 + rng.int() % 6;
             let points: Vec<_> = (0..count * 2).map(|_| rng.range(-0.1, 0.1)).collect();
             s.gate_gravel(
-                if far { 1_000_000. + x } else { x },
+                if far {
+                    1_000_000. + f64::from(x)
+                } else {
+                    f64::from(x)
+                },
                 y,
                 &points,
                 rng.range(0.01, 0.02),

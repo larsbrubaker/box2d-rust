@@ -3,7 +3,9 @@
 //! Offsets below are for snapshot.c v15. Reject other ABI fingerprints.
 use super::{snapshot::*, write::*, RecHeader, REC_MAGIC, REC_VERSION_MAJOR, REC_VERSION_MINOR};
 use crate::constants::GRAPH_COLOR_COUNT;
+mod export;
 mod tree;
+pub use export::export_upstream;
 
 struct Input<'a>(&'a [u8]);
 impl<'a> Input<'a> {
@@ -384,6 +386,17 @@ fn import_and_seek() {
         assert_eq!(p.frame_query_count(), queries);
     }
     assert!(super::validate_replay(p.recording_bytes()));
+    for validation in [false, true] {
+        let output = export_upstream(p.recording_bytes(), validation).unwrap();
+        let h = RecHeader::read(&output).unwrap();
+        assert_eq!(
+            (h.version_major, h.version_minor, h.validation_enabled),
+            (4, 1, validation as u8)
+        );
+        let result = super::replay_buffer(&output);
+        assert!(result.ok && !result.diverged);
+        assert_eq!((result.steps, result.hash_checks), (32, 33));
+    }
     let mut corrupt = data.to_vec();
     corrupt[40] ^= 1;
     assert!(super::RecPlayer::create(&corrupt).is_none());

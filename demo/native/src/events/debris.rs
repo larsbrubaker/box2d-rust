@@ -153,13 +153,12 @@ impl Controls for Debris {
         true
     }
     fn before_step(&mut self, s: &mut SimWorld, k: [bool; 4], _: u64, _: &mut Vec<[f32; 4]>) {
-        let p = s.body_world_point(1, 0., 0.);
         for (i, (x, y)) in [(-1., 0.), (1., 0.), (0., 1.), (0., -1.)]
             .into_iter()
             .enumerate()
         {
             if k[i] {
-                s.apply_force(1, self.force * x, self.force * y, p[0], p[1], true);
+                s.apply_force_at_origin(1, self.force * x, self.force * y);
             }
         }
     }

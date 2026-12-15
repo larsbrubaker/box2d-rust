@@ -58,13 +58,19 @@ impl SimWorld {
     /// Empty body of the given type (0=static, 1=kinematic, 2=dynamic) for
     /// multi-shape construction. Attach shapes with `attach_*`.
     pub fn add_body(&mut self, x: f32, y: f32, angle: f32, body_type: i32) -> usize {
+        self.add_body_at(x.into(), y.into(), angle, body_type)
+    }
+    pub fn add_body_at(&mut self, x: f64, y: f64, angle: f32, body_type: i32) -> usize {
         let mut body_def = default_body_def();
         body_def.type_ = match body_type {
             1 => BodyType::Kinematic,
             2 => BodyType::Dynamic,
             _ => BodyType::Static,
         };
-        body_def.position = to_pos(Vec2 { x, y });
+        body_def.position = box2d_rust::Pos {
+            x: x as _,
+            y: y as _,
+        };
         body_def.rotation = make_rot(angle);
         let body_id = create_body(&mut self.world, &body_def);
         self.track_body(body_id)

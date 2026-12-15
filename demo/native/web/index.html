@@ -12,14 +12,4 @@ canvas{display:block;width:max(960px,100vw);height:max(610px,100dvh);touch-actio
 </style>
 <canvas id="studio" tabindex="0" aria-label="Box2D Studio interactive physics samples"></canvas>
 <div id="status">Loading Box2D Studio…</div>
-<script type="module">
-const message=document.querySelector("#status");
-try {
-  const {default:init}=await import("./pkg/box2d_native.js");
-  await init();
-  message.remove();
-} catch(error) {
-  message.textContent="Box2D Studio could not start. "+error;
-}
-</script>
-</html>
+<script type="module" src="./boot.js"></script></html>

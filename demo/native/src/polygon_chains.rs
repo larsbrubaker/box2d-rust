@@ -465,7 +465,14 @@ fn all_chain_scenarios() {
                 if chains {
                     assert!((p[0] - 1.5).abs() < 0.02, "{p:?}");
                 } else {
-                    assert_eq!(p[0], -6.4999304);
+                    assert_eq!(
+                        p[0],
+                        if cfg!(feature = "double-precision") {
+                            -6.4999294
+                        } else {
+                            -6.4999304
+                        }
+                    );
                 }
             }
             c.adjust(&mut s, 1, 0.);

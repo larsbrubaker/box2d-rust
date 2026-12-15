@@ -461,22 +461,33 @@ fn body_controls() {
 fn determinism_reference_and_rollback() {
     for name in ["Falling Hinges", "Rollback"] {
         let mut app = studio_scene("Determinism", name);
-        for _ in 0..300 {
+        for _ in 0..338 {
             app.advance();
         }
-        let expected = Some((299, 0x465F3DF4));
+        let expected = Some(if cfg!(feature = "double-precision") {
+            (337, 0x7FCA93B8)
+        } else {
+            (299, 0x465F3DF4)
+        });
         assert_eq!(app.sample.hinges.as_ref().unwrap().result, expected);
         if name == "Rollback" {
             for index in [6, 0, 14] {
                 app.act(Action::PickFrame(index));
                 app.act(Action::RollBack);
                 assert_eq!(app.steps, index as u64 * 20);
-                for _ in app.steps..300 {
+                for _ in app.steps..338 {
                     app.advance();
                 }
                 let run = app.sample.hinges.as_ref().unwrap();
                 assert_eq!(run.result, expected);
-                assert_eq!(run.snapshots.len(), 16);
+                assert_eq!(
+                    run.snapshots.len(),
+                    if cfg!(feature = "double-precision") {
+                        17
+                    } else {
+                        16
+                    }
+                );
             }
         }
     }
