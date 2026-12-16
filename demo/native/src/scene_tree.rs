@@ -137,3 +137,28 @@ mod tests {
         assert!(!tree.drag(Point::new(225., 500.), 500., 10));
     }
 }
+
+#[cfg(test)]
+mod interaction {
+    use crate::*;
+    #[test]
+    fn tree_toggles_do_not_reset_simulation_and_leaves_select_across_groups() {
+        let mut app = Studio::default();
+        app.set_bounds(Rect::new(0., 0., 1280., 800.));
+        let stacking = GROUPS.iter().position(|&name| name == "Stacking").unwrap();
+        let benchmark = GROUPS.iter().position(|&name| name == "Benchmark").unwrap();
+        app.load(stacking, 0);
+        app.act(Action::Step);
+        app.act(Action::Expand(false));
+        app.act(Action::Group(stacking));
+        app.act(Action::Group(benchmark));
+        assert_eq!((app.group, app.steps), (stacking, 1));
+        let washer = SCENES[benchmark]
+            .iter()
+            .position(|s| s.0 == "Washer")
+            .unwrap();
+        app.act(Action::Select(benchmark, washer));
+        assert_eq!(app.name(), "Washer");
+        assert!(app.library.open[stacking] && app.library.open[benchmark]);
+    }
+}
