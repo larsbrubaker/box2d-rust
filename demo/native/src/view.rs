@@ -96,8 +96,17 @@ impl Studio {
             let action = item.map_or(Action::Group(g), |i| Action::Select(g, i));
             self.buttons.push((r, action));
             let hot = r.contains(self.mouse);
-            if selected || hot {
+            let focused = self.library.cursor == Some((g, item));
+            if selected || hot || focused {
                 panel(c, r, 5., if selected { p.grid } else { p.raised });
+            }
+            if focused {
+                panel(
+                    c,
+                    Rect::new(r.x, r.y + 2., 3., r.height - 4.),
+                    1.5,
+                    p.accent,
+                );
             }
             if let Some(i) = item {
                 panel(
@@ -612,6 +621,9 @@ impl Studio {
             button!(249., 54., 94., "Drop ball", Action::Spawn, false);
         }
         let hint = match self.name() {
+            _ if self.library.cursor.is_some() => {
+                "Arrows   Browse tree      Enter   Open      Esc / Tab   Control scene"
+            }
             "Cast World" => "Drag    Cast    Shift    Rotate",
             "Overlap World" => "Drag    Overlap    Shift    Rotate",
             "Ray Cast" => "Drag    Ray    Shift    Translate    Ctrl    Rotate",

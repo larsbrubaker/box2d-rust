@@ -20,7 +20,10 @@ impl Studio {
             }
             Action::Expand(open) => self.library.set_all(open),
             Action::Group(g) => self.library.toggle(g, self.rows()),
-            Action::Select(g, i) => self.load(g, i),
+            Action::Select(g, i) => {
+                self.load(g, i);
+                self.library.cursor = Some((g, Some(i)));
+            }
             Action::WorldQuery(i) => {
                 if let Some(q) = &mut self.sample.world_query {
                     q.act(

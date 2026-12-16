@@ -416,6 +416,9 @@ impl Widget for Studio {
         c.restore();
     }
     fn on_event(&mut self, e: &Event) -> EventResult {
+        if self.library_event(e) {
+            return EventResult::Consumed;
+        }
         match e {
             #[cfg(not(target_arch = "wasm32"))]
             Event::FileDropped { paths, .. } if !self.recording => {
@@ -437,6 +440,7 @@ impl Widget for Studio {
                 modifiers,
             } => {
                 self.mouse = *pos;
+                self.library.cursor = None;
                 if self.library.press(*pos, self.tree_top(), self.rows()) {
                     return EventResult::Consumed;
                 }
