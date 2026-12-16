@@ -627,14 +627,29 @@ impl Widget for Studio {
                 };
                 self.seek(self.steps as i32 + if matches!(*ch, ',' | '<') { -n } else { n });
             }
-            Event::KeyDown {
-                key: Key::Char(k),
-                modifiers,
-            }
-            | Event::KeyUp {
-                key: Key::Char(k),
-                modifiers,
-            } => {
+            Event::KeyDown { key, modifiers } | Event::KeyUp { key, modifiers } => {
+                // Use the same action path as the letter keys, including speed modifiers.
+                // Keep arrows separate from unrelated shortcuts like hull generation and Drop.
+                let k = match key {
+                    Key::Char(c) => *c,
+                    Key::ArrowLeft if self.name() != "Convex Hull" => 'a',
+                    Key::ArrowRight => 'd',
+                    Key::ArrowUp
+                        if self.sample.dynamic.is_some() || self.sample.geometric.is_some() =>
+                    {
+                        ' '
+                    }
+                    Key::ArrowUp if self.name() == "Contact" => 'w',
+                    Key::ArrowDown
+                        if matches!(
+                            self.name(),
+                            "Driving" | "Tiles" | "Contact" | "Theo Jansen"
+                        ) =>
+                    {
+                        's'
+                    }
+                    _ => return EventResult::Ignored,
+                };
                 let down = matches!(e, Event::KeyDown { .. });
                 self.sample.speed_scale = if modifiers.ctrl {
                     0.25

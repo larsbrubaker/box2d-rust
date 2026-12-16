@@ -622,18 +622,23 @@ impl Studio {
             "Time of Impact" => "Green    Start     Orange    Impact     Red    End",
             "Dynamic Tree" => "Drag    Ray    Shift + drag    Query    Right drag    Pan",
             "Convex Hull" => "G    Generate     A    Auto     B    Bulk",
-            "Driving" => "A / D    Drive     S    Brake",
-            "Gear Lift" => "A / D    Adjust speed",
-            "Theo Jansen" => "A / D    Direction     S    Brake     F    Motor",
+            "Contact" => "Arrows or WASD    Move",
+            "Driving" => "Left / Right or A / D    Drive     Down or S    Brake",
+            "Gear Lift" => "Left / Right or A / D    Adjust speed",
+            "Theo Jansen" => {
+                "Left / Right or A / D    Direction     Down or S    Brake     F    Motor"
+            }
             _ if self.sample.experiment.is_some() || self.sample.joint_panel.is_some() => {
                 "Drag across a value to adjust it"
             }
-            "Dynamic Mover" => "A / D    Move     Space    Jump     Shift / Ctrl    Speed",
+            "Dynamic Mover" => {
+                "Left / Right or A / D    Move     Up or Space    Jump     Shift / Ctrl    Speed"
+            }
             "Viewer" => ", / .    Step     Shift    ×5     Esc    Deselect",
             "Motion Lock Joint" | "Locked Joints" => "L    Push",
             "Pinball" => "A    Flippers",
 
-            "Geometric Mover" => "A / D    Move      Space    Jump",
+            "Geometric Mover" => "Left / Right or A / D    Move     Up or Space    Jump",
             "Ghost Culling" => "Adjust speed and press Launch",
             _ => "Drag to grab or pan     Scroll to zoom     Shift + click to push",
         };
