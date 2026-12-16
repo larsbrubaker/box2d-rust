@@ -73,85 +73,70 @@ impl Studio {
         button!(
             12.,
             h - 132.,
-            208.,
-            if self.browse {
-                "‹   Back to samples"
-            } else {
-                "All categories   ›"
-            },
-            Action::Browse,
+            99.,
+            "Expand all",
+            Action::Expand(true),
             false
         );
-        text(
-            c,
-            18.,
-            h - 155.,
-            14.,
-            p.accent,
-            if self.browse {
-                "Categories"
-            } else {
-                GROUPS[self.group]
-            },
+        button!(
+            117.,
+            h - 132.,
+            101.,
+            "Collapse all",
+            Action::Expand(false),
+            false
         );
         let rows = self.rows();
-        let n = self.count();
-        let start = self.scroll.min(n.saturating_sub(rows));
-        let end = (start + rows).min(n);
-        text(
-            c,
-            155.,
-            h - 155.,
-            11.,
-            p.sub,
-            &format!("{}–{} / {}", start + 1, end, n),
-        );
-        for i in start..end {
-            let y = h - 200. - (i - start) as f64 * 30.;
-            let (name, a, on) = if self.browse {
-                (GROUPS[i], Action::Group(i), self.group == i)
+        let top = self.tree_top();
+        for (index, (g, item)) in self.library.visible(rows).enumerate() {
+            let y = top - (index + 1) as f64 * crate::scene_tree::ROW;
+            let r = Rect::new(9., y, 208., 25.);
+            let active = g == self.group;
+            let selected = active && item == Some(self.scene);
+            let action = item.map_or(Action::Group(g), |i| Action::Select(g, i));
+            self.buttons.push((r, action));
+            let hot = r.contains(self.mouse);
+            if selected || hot {
+                panel(c, r, 5., if selected { p.grid } else { p.raised });
+            }
+            if let Some(i) = item {
+                panel(
+                    c,
+                    Rect::new(21., y, if selected { 3. } else { 1. }, 26.),
+                    0.,
+                    if selected { p.accent } else { p.raised },
+                );
+                let name = SCENES[g][i].0;
+                let mut size = 13.;
+                while size > 9. {
+                    c.set_font_size(size);
+                    if c.measure_text(name).is_none_or(|m| m.width <= 177.) {
+                        break;
+                    }
+                    size -= 0.5;
+                }
+                text(
+                    c,
+                    35.,
+                    y + 13.,
+                    size,
+                    if selected { p.accent } else { p.text },
+                    name,
+                );
             } else {
-                (SCENES[self.group][i].0, Action::Select(i), self.scene == i)
-            };
-            let row = Rect::new(12., y, 208., 28.);
-            self.buttons.push((row, a));
-            if on || row.contains(self.mouse) {
-                panel(c, row, 5., p.raised);
-            }
-            if on {
-                panel(c, Rect::new(12., y + 4., 3., 20.), 1., p.accent);
-            }
-            text(
-                c,
-                23.,
-                y + 14.,
-                if name.len() > 25 { 11. } else { 13. },
-                if on { p.accent } else { p.text },
-                name,
-            );
-            if self.browse {
-                text(c, 188., y + 14., 12., p.sub, &SCENES[i].len().to_string());
+                let ink = if active { p.accent } else { p.text };
+                // Draw the disclosure mark directly so it works with every UI font.
+                panel(c, Rect::new(17., y + 12., 9., 1.6), 0.8, ink);
+                if !self.library.open[g] {
+                    panel(c, Rect::new(20.7, y + 8.3, 1.6, 9.), 0.8, ink);
+                }
+                text(c, 35., y + 13., 13., ink, GROUPS[g]);
+                text(c, 190., y + 13., 11., p.sub, &SCENES[g].len().to_string());
             }
         }
-        if start > 0 {
-            button!(
-                12.,
-                51.,
-                99.,
-                "‹ Previous",
-                Action::Page(-(rows as isize)),
-                false
-            );
-        }
-        if end < n {
-            button!(
-                118.,
-                51.,
-                102.,
-                "More ›",
-                Action::Page(rows as isize),
-                false
-            );
+        if let Some((track, thumb)) = self.library.bar(top, rows) {
+            panel(c, Rect::new(224., track.y, 1., track.height), 0., p.raised);
+            panel(c, thumb, 2.5, p.sub);
         }
         let y = h - 45.;
         button!(

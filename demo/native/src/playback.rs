@@ -117,8 +117,7 @@ impl Studio {
             self.keys = [false; 4];
             self.group = GROUPS.iter().position(|&g| g == "Replay").unwrap();
             self.scene = 0;
-            self.scroll = 0;
-            self.browse = false;
+            self.library.reveal(self.group, 0, self.rows());
             self.reset_inspector();
             self.sample = samples::Sample::default();
             self.sample.replay = Some(player);

@@ -20,7 +20,9 @@ The desktop packages run without Rust or Git.
 [![box2d-rust demo](readme_hero.jpg)](https://larsbrubaker.github.io/box2d-rust/)
 
 Box2D Studio runs the same Rust application on the desktop and in WebAssembly.
-Browse 155 entries in 16 categories. Drag a dynamic shape to grab it, drag empty
+Browse 155 entries in 16 categories. Expand several branches at once or choose
+**Expand all**, then click a scene. Try [Benchmark → Washer](https://larsbrubaker.github.io/box2d-rust/?scene=Benchmark%2FWasher),
+**Tumbler** or **Many Tumblers**. Drag a dynamic shape to grab it, drag empty
 space to pan, scroll to zoom about the pointer, or Shift-click to push bodies.
 Space pauses, period steps, R restarts and F resets the camera. System follows
 your platform theme and the Light and Dark buttons override it.

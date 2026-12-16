@@ -20,6 +20,7 @@ mod recipe;
 mod restitution;
 mod robustness;
 mod samples;
+mod scene_tree;
 mod shapes;
 mod solver_controls;
 mod stacking;
@@ -61,10 +62,9 @@ const DT: f32 = 1. / 60.;
 #[derive(Clone, Copy)]
 enum Action {
     Theme(Option<Theme>),
-    Browse,
+    Expand(bool),
     Group(usize),
-    Select(usize),
-    Page(isize),
+    Select(usize, usize),
     Play,
     Step,
     Reset,
@@ -118,8 +118,7 @@ struct Studio {
     buttons: Vec<(Rect, Action)>,
     group: usize,
     scene: usize,
-    browse: bool,
-    scroll: usize,
+    library: scene_tree::SceneTree,
     camera: [f64; 3],
     home: [f64; 3],
     mouse: Point,
@@ -199,8 +198,6 @@ impl Studio {
         self.sample.replay = None;
         self.group = g;
         self.scene = i;
-        self.scroll = i.saturating_sub(self.rows() / 2);
-        self.browse = false;
         self.sample = samples::Sample::new(g, i);
         #[cfg(target_arch = "wasm32")]
         self.sample
@@ -244,15 +241,11 @@ impl Studio {
         self.camera[0] += a[0] - b[0];
         self.camera[1] += a[1] - b[1];
     }
-    fn rows(&self) -> usize {
-        ((self.bounds.height - 275.) / 30.).max(2.) as usize
+    fn tree_top(&self) -> f64 {
+        self.bounds.height - scene_tree::TOP
     }
-    fn count(&self) -> usize {
-        if self.browse {
-            GROUPS.len()
-        } else {
-            SCENES[self.group].len()
-        }
+    fn rows(&self) -> usize {
+        ((self.tree_top() - 46.) / scene_tree::ROW).max(2.) as usize
     }
     fn advance(&mut self) {
         if let Some(c) = &self.sample.controls {
@@ -393,7 +386,11 @@ impl Widget for Studio {
         self.bounds
     }
     fn set_bounds(&mut self, b: Rect) {
-        self.bounds = b
+        let first_layout = self.bounds.height == 0. && b.height > 0.;
+        self.bounds = b;
+        if first_layout {
+            self.library.reveal(self.group, self.scene, self.rows());
+        }
     }
     fn children(&self) -> &[Box<dyn Widget>] {
         &self.children
@@ -440,6 +437,9 @@ impl Widget for Studio {
                 modifiers,
             } => {
                 self.mouse = *pos;
+                if self.library.press(*pos, self.tree_top(), self.rows()) {
+                    return EventResult::Consumed;
+                }
                 if let Some((_, a)) = self.buttons.iter().copied().find(|(r, _)| r.contains(*pos)) {
                     self.act(a);
                 } else if self.viewport().contains(*pos) {
@@ -497,6 +497,10 @@ impl Widget for Studio {
                 }
             }
             Event::MouseMove { pos } => {
+                if self.library.drag(*pos, self.tree_top(), self.rows()) {
+                    self.mouse = *pos;
+                    return EventResult::Consumed;
+                }
                 let end = self.world(*pos).map(|v| v as f32);
                 if let Some(c) = &mut self.sample.controls {
                     c.drag_move(end);
@@ -584,6 +588,7 @@ impl Widget for Studio {
                 self.scrubbing = false;
                 self.sample.sim.mouse_up();
                 self.pan = false;
+                self.library.release();
                 if matches!(e, Event::FocusLost) {
                     self.keys = [false; 4];
                 }
@@ -601,7 +606,7 @@ impl Widget for Studio {
                         Action::Outline(3 * direction)
                     });
                 } else if pos.x < 232. {
-                    self.act(Action::Page(if *delta_y > 0. { -1 } else { 1 }))
+                    self.library.scroll(*delta_y, self.rows())
                 } else {
                     self.zoom(*pos, (-*delta_y * 0.004).exp())
                 }

@@ -2,7 +2,10 @@ use super::*;
 impl Studio {
     pub(super) fn act(&mut self, a: Action) {
         if self.indexing.is_some()
-            && !matches!(a, Action::BuildKeys | Action::Select(_) | Action::Group(_))
+            && !matches!(
+                a,
+                Action::BuildKeys | Action::Select(..) | Action::Group(_) | Action::Expand(_)
+            )
         {
             return;
         }
@@ -15,18 +18,9 @@ impl Studio {
                 }
                 self.sync_theme();
             }
-            Action::Browse => {
-                self.browse = !self.browse;
-                self.scroll = 0;
-            }
-            Action::Group(g) => self.load(g, 0),
-            Action::Select(i) => self.load(self.group, i),
-            Action::Page(n) => {
-                self.scroll = self
-                    .scroll
-                    .saturating_add_signed(n)
-                    .min(self.count().saturating_sub(self.rows()))
-            }
+            Action::Expand(open) => self.library.set_all(open),
+            Action::Group(g) => self.library.toggle(g, self.rows()),
+            Action::Select(g, i) => self.load(g, i),
             Action::WorldQuery(i) => {
                 if let Some(q) = &mut self.sample.world_query {
                     q.act(
